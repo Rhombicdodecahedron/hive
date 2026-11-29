@@ -177,7 +177,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         self.tap(&tab)?;
         for _ in 0..3 {
             if let Some(label) = self.find1(&self.app.profile.account_label.clone(), t.field)? {
-                let text = self.ui.text(&label)?.trim().to_owned();
+                let text = label_handle(&self.ui.text(&label)?);
                 return Ok(Some((label, text)));
             }
             let (w, h) = self.ui.screen_size()?;
@@ -897,5 +897,30 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     /// The screen's elements as XML, for fixing a selector.
     pub fn screen_xml(&mut self) -> Result<String> {
         self.ui.source()
+    }
+}
+
+/// The "@handle" of the Profile tab's label. TikTok draws icons inside the label (read as
+/// U+FFFC, the object replacement character), so only what can be part of a handle is kept.
+fn label_handle(raw: &str) -> String {
+    let s = raw.trim_start();
+    let (at, rest) = s.strip_prefix('@').map_or(("", s), |r| ("@", r));
+    let handle: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_')
+        .collect();
+    format!("{at}{handle}")
+}
+
+#[cfg(test)]
+mod label_tests {
+    #[test]
+    fn the_label_keeps_only_the_handle() {
+        assert_eq!(super::label_handle("@gta6moments\u{fffc}"), "@gta6moments");
+        assert_eq!(
+            super::label_handle(" @gta6.moments_ \u{fffc} "),
+            "@gta6.moments_"
+        );
+        assert_eq!(super::label_handle("@nightclips"), "@nightclips");
     }
 }

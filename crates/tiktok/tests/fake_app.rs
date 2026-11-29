@@ -134,7 +134,8 @@ impl Ui for FakeTikTok {
 
     fn text(&mut self, el: &ElementId) -> Result<String> {
         Ok(match el.0.as_str() {
-            "label" => format!("@{}", self.current),
+            // TikTok 47 draws an icon at the end of the label, read as U+FFFC
+            "label" => format!("@{}\u{fffc}", self.current),
             "name_btn" => "Alex ▾".into(),
             "next_picker" => format!("Next ({})", self.picked.len()),
             "pill" => "Add sound".into(),
