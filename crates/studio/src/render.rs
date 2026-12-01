@@ -1,6 +1,6 @@
-//! How a clip looks, as ffmpeg filters: the gameplay at full width in the middle of a 9:16
-//! frame, a blurred copy of it behind, the hook in a white box above, and the words below,
-//! one to three at a time, the one being said in colour.
+//! How a clip looks, as ffmpeg filters: the gameplay zoomed in the middle of a 9:16 frame, a
+//! blurred copy of it behind, the hook in a white box above, and the words below, one to three
+//! at a time, the one being said in colour.
 
 use std::path::Path;
 
@@ -22,6 +22,10 @@ pub struct Layout {
     /// The word being said, in ASS colour (&HBBGGRR&): yellow.
     pub highlight: String,
     pub uppercase: bool,
+    /// How much taller than a full-width 16:9 band the gameplay is, its sides cut. At 1.0 it
+    /// filled under a third of a phone screen, and most viewers of a real page left in the
+    /// first two seconds; the action sits in the middle of the picture, the sides can go.
+    pub zoom: f64,
 }
 
 impl Default for Layout {
@@ -36,14 +40,16 @@ impl Default for Layout {
             caption_words: 3,
             highlight: "&H0AD6FF&".into(),
             uppercase: true,
+            zoom: 1.4,
         }
     }
 }
 
 impl Layout {
-    /// Height of the gameplay band (16:9 at full width).
+    /// Height of the gameplay band: 16:9 at full width, times the zoom.
     fn band(&self) -> u32 {
-        (self.width * 9 / 16) / 2 * 2
+        let band = (f64::from(self.width) * 9.0 / 16.0 * self.zoom.max(1.0)) as u32;
+        band.min(self.height) / 2 * 2
     }
 
     fn band_top(&self) -> u32 {
@@ -220,11 +226,12 @@ pub fn filtergraph(
     g.push_str(&format!(
         "concat=n={}:v=1:a=1[vc][ac];[vc]split=2[bgsrc][fgsrc];\
          [bgsrc]scale={q}:{qh}:force_original_aspect_ratio=increase,crop={q}:{qh},boxblur=8:2,eq=brightness=-0.12,scale={w}:{h}[bg];\
-         [fgsrc]scale={w}:{band}:force_original_aspect_ratio=decrease,pad={w}:{band}:(ow-iw)/2:(oh-ih)/2[fg];\
+         [fgsrc]scale={zw}:{band}:force_original_aspect_ratio=increase,crop={w}:{band}[fg];\
          [bg][fg]overlay=0:{top}",
         segments.len(),
         q = w / 4,
         qh = h / 4,
+        zw = ((f64::from(w) * layout.zoom.max(1.0)) as u32) / 2 * 2,
     ));
     let fonts_dir = escape_path(font.parent().unwrap_or(Path::new(".")));
     let font = escape_path(font);
@@ -258,6 +265,25 @@ mod tests {
             s,
             e,
         }
+    }
+
+    #[test]
+    fn the_gameplay_is_zoomed_and_its_sides_cut() {
+        let layout = Layout::default();
+        assert_eq!(layout.band(), 850);
+        let g = filtergraph(
+            &[],
+            &[] as &[&Path],
+            None,
+            Path::new("/f/font.ttf"),
+            &layout,
+        );
+        assert!(g.contains("scale=1512:850:force_original_aspect_ratio=increase,crop=1080:850"));
+        let flat = Layout {
+            zoom: 1.0,
+            ..Layout::default()
+        };
+        assert_eq!(flat.band(), 606);
     }
 
     #[test]
