@@ -364,6 +364,16 @@ impl Hive {
         }
     }
 
+    /// A person's hand on the phone from afar (the dashboard, Clipdeck): refused while a post
+    /// runs on it, so a tap never lands in the middle of one.
+    pub fn hand(&self, serial: &Serial, hand: &Hand) -> Result<(), Error> {
+        let _lock = PhoneLock::take(&self.home, serial).ok_or_else(|| Error::PhoneBlocked {
+            serial: serial.clone(),
+            why: "busy posting".into(),
+        })?;
+        self.device(serial).shell(&hand.script()?).map(drop)
+    }
+
     pub fn wake(&self, serial: &Serial) -> Result<(), Error> {
         self.device(serial)
             .shell("input keyevent KEYCODE_WAKEUP")
@@ -374,5 +384,89 @@ impl Hive {
         self.device(serial)
             .shell("input keyevent KEYCODE_SLEEP")
             .map(drop)
+    }
+}
+
+/// What a person can do on a phone from afar, in screen pixels (those of `screencap`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Hand {
+    Tap {
+        x: u32,
+        y: u32,
+    },
+    Swipe {
+        x1: u32,
+        y1: u32,
+        x2: u32,
+        y2: u32,
+        ms: u32,
+    },
+    Back,
+    Home,
+    Enter,
+    Erase,
+    Text(String),
+}
+
+impl Hand {
+    fn script(&self) -> Result<String, Error> {
+        Ok(match self {
+            Hand::Tap { x, y } => format!("input tap {x} {y}"),
+            Hand::Swipe { x1, y1, x2, y2, ms } => {
+                format!("input swipe {x1} {y1} {x2} {y2} {}", ms.clamp(&50, &3000))
+            }
+            Hand::Back => "input keyevent KEYCODE_BACK".into(),
+            Hand::Home => "input keyevent KEYCODE_HOME".into(),
+            Hand::Enter => "input keyevent KEYCODE_ENTER".into(),
+            Hand::Erase => "input keyevent KEYCODE_DEL".into(),
+            Hand::Text(t) => {
+                // `input text` takes plain ASCII only and reads %s as a space
+                if t.is_empty()
+                    || t.len() > 200
+                    || !t.chars().all(|c| c.is_ascii_graphic() || c == ' ')
+                    || t.contains('%')
+                {
+                    return Err(Error::Invalid(
+                        "only plain letters, digits and signs can be typed from afar (no accents, no %), 200 at most".into(),
+                    ));
+                }
+                format!(
+                    "input text '{}'",
+                    t.replace('\'', "'\\''").replace(' ', "%s")
+                )
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod hand_tests {
+    use super::*;
+
+    #[test]
+    fn typing_is_quoted_for_the_shell_and_spaces_survive() {
+        assert_eq!(
+            Hand::Text("a b@c.ch".into()).script().unwrap(),
+            "input text 'a%sb@c.ch'"
+        );
+        assert_eq!(
+            Hand::Text("it's".into()).script().unwrap(),
+            "input text 'it'\\''s'"
+        );
+        assert!(Hand::Text("été".into()).script().is_err());
+        assert!(Hand::Text("100%".into()).script().is_err());
+        assert!(Hand::Text(String::new()).script().is_err());
+        assert_eq!(
+            Hand::Swipe {
+                x1: 1,
+                y1: 2,
+                x2: 3,
+                y2: 4,
+                ms: 9
+            }
+            .script()
+            .unwrap(),
+            "input swipe 1 2 3 4 50"
+        );
     }
 }

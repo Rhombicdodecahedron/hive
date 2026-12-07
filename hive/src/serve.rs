@@ -651,6 +651,26 @@ fn handle(state: &Shared, mut req: Request) {
         return;
     }
 
+    if method == Method::Get
+        && parts.len() == 4
+        && parts[..2] == ["api", "phones"]
+        && parts[3] == "screen.xml"
+    {
+        let xml = serial(parts[2]).and_then(|s| Ok(state.hive.screen_xml(&s)?));
+        let _ = match xml {
+            Ok(x) => req.respond(
+                Response::from_string(x)
+                    .with_header(
+                        Header::from_bytes("Content-Type", "application/xml; charset=utf-8")
+                            .unwrap(),
+                    )
+                    .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap()),
+            ),
+            Err(e) => req.respond(error(409, format!("{e:#}"))),
+        };
+        return;
+    }
+
     let res = route(state, &method, &parts, &body);
     let _ = req.respond(match res {
         Ok((status, v)) => json_response(status, &v),
@@ -666,6 +686,39 @@ fn handle(state: &Shared, mut req: Request) {
             error(code, format!("{e:#}"))
         }
     });
+}
+
+/// `{"x":…,"y":…}`, `{"x1":…,"y1":…,"x2":…,"y2":…,"ms":…}`, `{"key":"back|home|enter|erase"}`,
+/// `{"text":"…"}`.
+fn hand(action: &str, body: &str) -> Result<crate::engine::Hand> {
+    use crate::engine::Hand;
+    let v: Value = serde_json::from_str(body).context("the body isn't JSON")?;
+    let n = |k: &str| -> Result<u32> {
+        v[k].as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| Error::Invalid(format!("{k} is missing")).into())
+    };
+    Ok(match action {
+        "tap" => Hand::Tap {
+            x: n("x")?,
+            y: n("y")?,
+        },
+        "swipe" => Hand::Swipe {
+            x1: n("x1")?,
+            y1: n("y1")?,
+            x2: n("x2")?,
+            y2: n("y2")?,
+            ms: n("ms").unwrap_or(300),
+        },
+        "key" => match v["key"].as_str() {
+            Some("back") => Hand::Back,
+            Some("home") => Hand::Home,
+            Some("enter") => Hand::Enter,
+            Some("erase") => Hand::Erase,
+            _ => return Err(Error::Invalid("key: back, home, enter or erase".into()).into()),
+        },
+        _ => Hand::Text(v["text"].as_str().unwrap_or_default().to_owned()),
+    })
 }
 
 fn route(state: &Shared, method: &Method, parts: &[&str], body: &str) -> Result<(u16, Value)> {
@@ -710,6 +763,11 @@ fn route(state: &Shared, method: &Method, parts: &[&str], body: &str) -> Result<
                             Ok(json!({"installed": installed}))
                         });
                     (202, json!({"job": id}))
+                }
+                "tap" | "swipe" | "key" | "text" => {
+                    let hand = hand(action, body)?;
+                    state.hive.hand(&s, &hand)?;
+                    (200, json!({"ok": true}))
                 }
                 _ => (404, json!({"error": "unknown phone action"})),
             }

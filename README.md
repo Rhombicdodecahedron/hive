@@ -138,6 +138,8 @@ the planned posts and what each post did, and a JSON API for your own tools:
 | `POST /api/jobs/{id}/cancel` | Stop a post at its next step (never once Post was tapped) |
 | `POST /api/phones/{serial}/check` | Read the account TikTok is on |
 | `GET /api/phones/{serial}/screen.png` | The phone's screen |
+| `GET /api/phones/{serial}/screen.xml` | The screen's elements as XML |
+| `POST /api/phones/{serial}/tap`, `swipe`, `key`, `text` | A hand on the phone: `{"x", "y"}`, `{"x1", "y1", "x2", "y2", "ms"}`, `{"key": "back"}` (or `home`, `enter`, `erase`), `{"text"}`; refused while a post runs on it |
 
 `hive serve` listens on 127.0.0.1 only: anyone who can reach it can post on your
 accounts.
