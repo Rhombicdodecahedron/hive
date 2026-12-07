@@ -7,6 +7,13 @@ use hive_core::{Device, Error, Lock, Result, parse_lock};
 #[derive(Debug, Clone, Default)]
 pub struct Restore {
     stay_on: Option<String>,
+    /// Whether the phone showed notifications as banners over the app before.
+    heads_up: Option<String>,
+}
+
+fn setting(v: &str) -> Option<String> {
+    let v = v.trim();
+    (!v.is_empty() && v != "null").then(|| v.to_owned())
 }
 
 fn lock(dev: &impl Device) -> Result<Lock> {
@@ -29,17 +36,22 @@ fn screen_size(dev: &impl Device) -> (i32, i32) {
 }
 
 /// Get a phone ready for a post: screen on, lock screen out of the way, kept awake while the
-/// job runs (a 2 min post outlasts most screen timeouts). Returns what [`rest`] puts back.
-/// Fails when the lock screen needs a code: hive never types one.
+/// job runs (a 2 min post outlasts most screen timeouts), and no notification banners: one
+/// dropping over TikTok hides what hive looks for, and a tap meant for TikTok can land on it.
+/// Returns what [`rest`] puts back. Fails when the lock screen needs a code: hive never types one.
 pub fn open_up(dev: &impl Device) -> Result<Restore> {
-    let stay_on = dev
-        .shell("settings get global stay_on_while_plugged_in")?
-        .trim()
-        .to_owned();
+    let before = dev.shell(
+        "settings get global stay_on_while_plugged_in; settings get global heads_up_notifications_enabled",
+    )?;
+    let mut lines = before.lines();
     let restore = Restore {
-        stay_on: (!stay_on.is_empty() && stay_on != "null").then_some(stay_on),
+        stay_on: lines.next().and_then(setting),
+        heads_up: lines.next().and_then(setting),
     };
-    dev.shell("settings put global stay_on_while_plugged_in 7; input keyevent KEYCODE_WAKEUP")?;
+    dev.shell(
+        "settings put global stay_on_while_plugged_in 7; settings put global heads_up_notifications_enabled 0; \
+         cmd statusbar collapse; input keyevent KEYCODE_WAKEUP",
+    )?;
     thread::sleep(Duration::from_millis(700));
     let l = lock(dev)?;
     if l.showing != Some(true) {
@@ -75,12 +87,16 @@ pub fn open_up(dev: &impl Device) -> Result<Restore> {
     Ok(restore)
 }
 
-/// Back to rest: the phone's own "stay awake" setting, the home screen, the screen off.
-/// Best effort.
+/// Back to rest: the phone's own "stay awake" and banner settings, the home screen, the screen
+/// off. Best effort.
 pub fn rest(dev: &impl Device, restore: &Restore) {
     let stay_on = restore.stay_on.as_deref().unwrap_or("0");
+    let heads_up = match restore.heads_up.as_deref() {
+        Some(v) => format!("settings put global heads_up_notifications_enabled {v}"),
+        None => "settings delete global heads_up_notifications_enabled".into(),
+    };
     let _ = dev.shell(&format!(
-        "settings put global stay_on_while_plugged_in {stay_on}; input keyevent KEYCODE_HOME; \
+        "settings put global stay_on_while_plugged_in {stay_on}; {heads_up}; input keyevent KEYCODE_HOME; \
          input keyevent KEYCODE_SLEEP"
     ));
 }

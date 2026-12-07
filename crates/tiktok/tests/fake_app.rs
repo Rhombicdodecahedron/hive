@@ -19,6 +19,7 @@ enum Screen {
     Picker,
     Editor,
     Posting,
+    EditProfile,
     Done,
 }
 
@@ -33,6 +34,19 @@ struct FakeTikTok {
     visibility: String,
     sheet: bool,
     posted: bool,
+    /// A popup over the post screen, closed with "Not now".
+    popup: bool,
+    /// The hashtag suggestions TikTok lists while the description ends on a #tag.
+    suggestions: bool,
+    /// Some TikTok versions keep the suggestions open after a space too, until Back.
+    sticky_suggestions: bool,
+    /// How many more reads of the profile label give a made-up "@user…" handle.
+    placeholder: usize,
+    /// How many reads go wrong after each switch.
+    placeholder_after_switch: usize,
+    /// Whether "Edit profile" shows the account's own handle.
+    edit_profile: bool,
+    switches: usize,
 }
 
 impl FakeTikTok {
@@ -48,6 +62,13 @@ impl FakeTikTok {
             visibility: "Everyone".into(),
             sheet: false,
             posted: false,
+            popup: false,
+            suggestions: false,
+            sticky_suggestions: false,
+            placeholder: 0,
+            placeholder_after_switch: 0,
+            edit_profile: false,
+            switches: 0,
         }
     }
 
@@ -98,8 +119,27 @@ impl Ui for FakeTikTok {
                 .map(|i| ElementId(format!("circle:{i}")))
                 .collect());
         }
+        if self.popup {
+            return Ok(if s.contains("not now") {
+                ids(&["not_now"])
+            } else {
+                vec![]
+            });
+        }
+        let covered = self.screen == Posting && self.suggestions;
         let found = match self.screen {
+            _ if covered
+                && !s.contains("Writing a long description")
+                && !s.contains("index(0)") =>
+            {
+                vec![]
+            }
             Home if s.contains("description(\"Profile\")") => ids(&["tab_profile"]),
+            Home if self.edit_profile && s.contains("text(\"Edit profile\")") => ids(&["edit"]),
+            EditProfile if s.contains("text(\"Username\")") => ids(&["username_row"]),
+            EditProfile if s.contains("android.widget.TextView") => {
+                ids(&["name_row", "name_val", "username_row", "username_val"])
+            }
             Home if s.contains("textStartsWith(\"@\")") => ids(&["label"]),
             Home if s.contains("clickable(true)") && s.contains("Button") => ids(&["name_btn"]),
             Home if s.contains("description(\"Create\")") => ids(&["create"]),
@@ -135,7 +175,15 @@ impl Ui for FakeTikTok {
     fn text(&mut self, el: &ElementId) -> Result<String> {
         Ok(match el.0.as_str() {
             // TikTok 47 draws an icon at the end of the label, read as U+FFFC
+            "label" if self.placeholder > 0 => {
+                self.placeholder -= 1;
+                "@user7395027716\u{fffc}".into()
+            }
             "label" => format!("@{}\u{fffc}", self.current),
+            "username_row" => "Username".into(),
+            "username_val" => self.current.clone(),
+            "name_row" => "Name".into(),
+            "name_val" => "Alex".into(),
             "name_btn" => "Alex ▾".into(),
             "next_picker" => format!("Next ({})", self.picked.len()),
             "pill" => "Add sound".into(),
@@ -172,6 +220,24 @@ impl Ui for FakeTikTok {
                 width: 1080,
                 height: 1800,
             },
+            "username_row" => Rect {
+                x: 40,
+                y: 800,
+                width: 300,
+                height: 60,
+            },
+            "username_val" => Rect {
+                x: 500,
+                y: 810,
+                width: 400,
+                height: 40,
+            },
+            "name_val" => Rect {
+                x: 500,
+                y: 700,
+                width: 400,
+                height: 40,
+            },
             c if c.starts_with("cell:") => Self::cell(c[5..].parse().unwrap()),
             c if c.starts_with("circle:") => Self::circle(c[7..].parse().unwrap()),
             _ => Rect {
@@ -190,7 +256,11 @@ impl Ui for FakeTikTok {
             c if c.starts_with("choice:") => {
                 self.current = c[7..].into();
                 self.screen = Home;
+                self.switches += 1;
+                self.placeholder = self.placeholder_after_switch;
             }
+            "not_now" => self.popup = false,
+            "edit" => self.screen = EditProfile,
             "create" => self.screen = Camera,
             "gallery" => self.screen = Picker,
             "next_picker" => self.screen = Editor,
@@ -208,7 +278,14 @@ impl Ui for FakeTikTok {
 
     fn set_text(&mut self, el: &ElementId, text: &str) -> Result<()> {
         match el.0.as_str() {
-            "caption" => self.caption = text.into(),
+            "caption" => {
+                self.caption = text.into();
+                self.suggestions = text
+                    .split_whitespace()
+                    .last()
+                    .is_some_and(|w| w.starts_with('#'))
+                    && (self.sticky_suggestions || !text.ends_with(char::is_whitespace));
+            }
             "title" => self.title = text.into(),
             _ => {}
         }
@@ -238,7 +315,9 @@ impl Ui for FakeTikTok {
         if code == keycode::BACK {
             if self.sheet {
                 self.sheet = false;
-            } else if self.screen == Screen::Switcher {
+            } else if self.suggestions {
+                self.suggestions = false;
+            } else if matches!(self.screen, Screen::EditProfile | Screen::Switcher) {
                 self.screen = Screen::Home;
             }
         }
@@ -334,7 +413,9 @@ fn switches_account_picks_in_order_and_posts() {
     assert!(report.problems.is_empty(), "{report:?}");
     assert_eq!(ui.current, "momentsdegta6");
     assert_eq!(ui.picked, [0, 1, 2, 3]);
-    assert_eq!(ui.caption, "GTA 5 vs GTA 6 ✈️\n#gta6 #lasalle");
+    // the space after the last #tag closes TikTok's suggestions; TikTok trims it when posting
+    assert_eq!(ui.caption.trim_end(), "GTA 5 vs GTA 6 ✈️\n#gta6 #lasalle");
+    assert!(!ui.suggestions);
     assert_eq!(ui.title, "Les avions");
     assert_eq!(ui.visibility, "Friends");
     assert_eq!(report.visibility, Some(Visibility::Friends));
@@ -414,4 +495,115 @@ fn a_cancelled_post_stops_before_post() {
     assert!(matches!(err, Error::Cancelled), "{err:?}");
     assert!(!ui.posted);
     assert_eq!(ui.picked, [0]);
+}
+
+fn video(account: &str) -> Post {
+    post(
+        account,
+        Media::Video {
+            file: "a.mp4".into(),
+        },
+    )
+}
+
+#[test]
+fn a_popup_in_the_way_is_closed() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    ui.popup = true;
+    let dev = device();
+    let mut said = Vec::new();
+    let mut say = |s: &str| said.push(s.to_owned());
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&video("momentsdegta6"))
+        .unwrap();
+    assert!(report.posted, "{report:?}");
+    assert!(!ui.popup);
+    assert!(
+        said.iter().any(|s| s.starts_with("closing a popup")),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn hashtag_suggestions_left_open_are_closed_before_going_on() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    let dev = device();
+    let mut say = |_: &str| {};
+    let mut p = video("momentsdegta6");
+    p.caption = "fin du film #gta6".into();
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&p)
+        .unwrap();
+    assert!(report.posted && report.problems.is_empty(), "{report:?}");
+    assert_eq!(ui.visibility, "Friends");
+
+    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    ui.sticky_suggestions = true;
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&p)
+        .unwrap();
+    assert!(report.posted && report.problems.is_empty(), "{report:?}");
+    assert_eq!(
+        (ui.visibility.as_str(), ui.screen),
+        ("Friends", Screen::Done)
+    );
+}
+
+#[test]
+fn a_made_up_handle_after_a_switch_is_reloaded() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "momentsdegta6"]);
+    ui.placeholder_after_switch = 2;
+    let dev = device();
+    let mut say = |_: &str| {};
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&video("momentsdegta6"))
+        .unwrap();
+    assert!(report.posted, "{report:?}");
+    assert_eq!((ui.current.as_str(), ui.switches), ("momentsdegta6", 1));
+}
+
+#[test]
+fn a_made_up_handle_is_read_from_edit_profile() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "momentsdegta6"]);
+    ui.placeholder_after_switch = usize::MAX;
+    ui.edit_profile = true;
+    let dev = device();
+    let mut say = |_: &str| {};
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&video("momentsdegta6"))
+        .unwrap();
+    assert!(report.posted, "{report:?}");
+    assert_eq!(ui.current, "momentsdegta6");
+}
+
+#[test]
+fn a_made_up_handle_that_stays_waits_and_never_posts() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "momentsdegta6"]);
+    ui.placeholder_after_switch = usize::MAX;
+    let dev = device();
+    let mut say = |_: &str| {};
+    let err = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&video("momentsdegta6"))
+        .unwrap_err();
+    assert!(err.is_waiting(), "{err:?}");
+    assert!(err.to_string().contains("@user7395027716"), "{err}");
+    assert!(!ui.posted);
+}
+
+#[test]
+fn the_account_is_never_taken_from_a_made_up_handle() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    ui.placeholder = usize::MAX;
+    let dev = device();
+    let mut say = |_: &str| {};
+    let err = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .current_account()
+        .unwrap_err();
+    assert!(err.is_waiting(), "{err:?}");
 }

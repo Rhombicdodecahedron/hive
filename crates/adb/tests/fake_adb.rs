@@ -14,7 +14,7 @@ echo "$*" >> "$log"
 case "$*" in
   "devices -l") printf 'List of devices attached\nPHONE1 device usb:1 model:Pixel_8 device:x\nPHONE2 unauthorized usb:2\n' ;;
   *"getprop ro.build"*) printf '15\n@@\n  USB powered: true\n  level: 71\n@@\n  mWakefulness=Asleep\n@@\n    showing=true\n    secure=false\n@@\nmCurrentFocus=Window{launcher}\n@@\npackage:/data/app/com.zhiliaoapp.musically-1/base.apk\n@@\nfalse\n@@\n' ;;
-  *"settings get global stay_on_while_plugged_in"*) echo 0 ;;
+  *"settings get global stay_on_while_plugged_in"*) printf '0\n1\n' ;;
   *"dumpsys window policy"*)
      if grep -q "dismiss-keyguard" "$log"; then printf '    showing=false\n    secure=false\n@@\nfalse\n'; else printf '    showing=true\n    secure=false\n@@\nfalse\n'; fi ;;
   *) ;;
@@ -52,7 +52,12 @@ fn lists_phones_and_opens_one_up() {
     let calls = fs::read_to_string(dir.join("calls.log")).unwrap();
     assert!(calls.contains("KEYCODE_WAKEUP"));
     assert!(calls.contains("wm dismiss-keyguard"));
+    assert!(
+        calls.contains("settings put global heads_up_notifications_enabled 0"),
+        "no notification banners over TikTok while it posts"
+    );
     assert!(calls.contains(
-        "stay_on_while_plugged_in 0; input keyevent KEYCODE_HOME; input keyevent KEYCODE_SLEEP"
+        "stay_on_while_plugged_in 0; settings put global heads_up_notifications_enabled 1; \
+         input keyevent KEYCODE_HOME; input keyevent KEYCODE_SLEEP"
     ));
 }

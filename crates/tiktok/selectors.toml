@@ -19,6 +19,13 @@ named_button = 'new UiSelector().className("android.widget.Button").clickable(tr
 switch_sheet = 'new UiSelector().text("Switch account")'
 # An account in "Switch account": its content-desc is the handle. {handle} is filled in.
 account_choice = 'new UiSelector().descriptionMatches("(?i)@?{handle}")'
+# After a switch, TikTok sometimes labels the profile with a made-up "@user" and digits
+# ("@user7395027716") instead of the account's handle, until it reloads.
+placeholder_prefix = "user"
+# "Edit profile" lists the handle beside "Username" even while the label shows a made-up one.
+edit_profile = 'new UiSelector().text("Edit profile")'
+username_row = 'new UiSelector().text("Username")'
+row_value = 'new UiSelector().className("android.widget.TextView")'
 
 [picker]
 create = 'new UiSelector().description("Create")'
@@ -70,6 +77,13 @@ caption = [
 visibility_row = 'new UiSelector().textMatches("(Everyone|Friends|Only you) can view this post")'
 visibility_sheet = 'new UiSelector().text("Who can view this post")'
 visibility_names = ["Everyone", "Friends", "Only you"]
+
+[obstacles]
+# Popups that cover the screen, closed with the button that changes nothing (exact words only:
+# never "Discard", never a close cross, which on the editor throws the post away).
+dismiss = [
+  'new UiSelector().textMatches("(?i)(not now|maybe later|later|skip|dismiss|got it|no thanks|keep editing|don.t allow)")',
+]
 
 [timeouts]  # seconds
 launch = 20.0     # the app opens, a tab or screen shows up

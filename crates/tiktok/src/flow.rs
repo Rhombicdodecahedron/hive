@@ -84,8 +84,11 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     }
 
     /// The first element one of `selectors` (tried in order) finds, waiting up to `timeout`.
+    /// Halfway through a wait, whatever covers the screen (a popup, another app) is cleared once.
     fn find(&mut self, selectors: &[Selector], timeout: f64) -> Result<Option<ElementId>> {
-        let deadline = Instant::now() + App::secs(timeout);
+        let start = Instant::now();
+        let deadline = start + App::secs(timeout);
+        let mut cleared = false;
         loop {
             self.cancel.check()?;
             for s in selectors {
@@ -93,11 +96,44 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                     return Ok(Some(e));
                 }
             }
-            if Instant::now() >= deadline {
+            let now = Instant::now();
+            if now >= deadline {
                 return Ok(None);
+            }
+            if !cleared && now >= start + App::secs(timeout / 2.0) {
+                cleared = true;
+                if self.clear_obstacles()? {
+                    continue;
+                }
             }
             thread::sleep(POLL);
         }
+    }
+
+    /// Something in the way of the next step: one of TikTok's popups, closed with the button that
+    /// changes nothing, the notification shade, or another app in front (a notification opened by
+    /// a tap meant for TikTok), left for TikTok again. Whether anything was cleared.
+    fn clear_obstacles(&mut self) -> Result<bool> {
+        for s in self.app.obstacles.dismiss.clone() {
+            if let Some(b) = self.ui.find_all(&sel(&s), None)?.into_iter().next() {
+                let what = self.ui.text(&b).unwrap_or_default();
+                (self.say)(&format!("closing a popup (\"{}\")", what.trim()));
+                self.tap(&b)?;
+                return Ok(true);
+            }
+        }
+        // one round trip, filtered on the phone: a full dumpsys window is megabytes
+        let focus = self
+            .dev
+            .shell("cmd statusbar collapse; dumpsys window | grep -m1 mCurrentFocus")
+            .unwrap_or_default();
+        // "mCurrentFocus=Window{… com.whatsapp/com.whatsapp.Main}": an app's window has a "/"
+        if focus.contains('/') && !focus.contains(&self.app.package) {
+            (self.say)("another app came over TikTok: back to TikTok");
+            self.launch()?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn find1(&mut self, selector: &str, timeout: f64) -> Result<Option<ElementId>> {
@@ -178,6 +214,9 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         for _ in 0..3 {
             if let Some(label) = self.find1(&self.app.profile.account_label.clone(), t.field)? {
                 let text = label_handle(&self.ui.text(&label)?);
+                if self.app.is_placeholder(&text) {
+                    return self.real_handle(label, text, restart);
+                }
                 return Ok(Some((label, text)));
             }
             let (w, h) = self.ui.screen_size()?;
@@ -194,10 +233,97 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         Ok(None)
     }
 
+    /// TikTok labels the profile "@user" and digits now and then (often right after a switch)
+    /// until it reloads it. Pull the profile down to reload it a few times; failing that, the
+    /// handle beside "Username" in "Edit profile"; failing that, TikTok restarted once. What
+    /// comes back may still be the made-up one: callers never take it for an account.
+    fn real_handle(
+        &mut self,
+        mut label: ElementId,
+        mut text: String,
+        restart: bool,
+    ) -> Result<Option<(ElementId, String)>> {
+        let t = self.app.timeouts.clone();
+        (self.say)(&format!(
+            "TikTok shows {text} instead of the account's handle: reloading the profile"
+        ));
+        for _ in 0..3 {
+            let (w, h) = self.ui.screen_size()?;
+            self.ui.swipe(
+                Rect {
+                    x: w / 10,
+                    y: h / 4,
+                    width: w * 8 / 10,
+                    height: h / 2,
+                },
+                Direction::Down,
+            )?;
+            thread::sleep(Duration::from_millis(1500));
+            if let Some(l) = self.find1(&self.app.profile.account_label.clone(), t.field)? {
+                label = l;
+                text = label_handle(&self.ui.text(&label)?);
+                if !self.app.is_placeholder(&text) {
+                    return Ok(Some((label, text)));
+                }
+            }
+        }
+        if let Some(handle) = self.handle_in_edit_profile()? {
+            return Ok(Some((label, handle)));
+        }
+        if restart {
+            self.restart()?;
+            return self.profile_top(false);
+        }
+        Ok(Some((label, text)))
+    }
+
+    /// The handle beside "Username" in "Edit profile", then back to the profile.
+    fn handle_in_edit_profile(&mut self) -> Result<Option<String>> {
+        let (t, p) = (self.app.timeouts.clone(), self.app.profile.clone());
+        let Some(edit) = self.find1(&p.edit_profile, t.field)? else {
+            return Ok(None);
+        };
+        self.tap(&edit)?;
+        let mut found = None;
+        if let Some(row) = self.find1(&p.username_row, t.launch)? {
+            let r = self.ui.rect(&row)?;
+            let middle = r.y + r.height / 2;
+            for v in self.ui.find_all(&sel(&p.row_value), None)? {
+                let vr = self.ui.rect(&v)?;
+                if vr.x > r.right() && vr.y <= middle && middle <= vr.bottom() {
+                    let text = label_handle(&format!(
+                        "@{}",
+                        self.ui.text(&v)?.trim().trim_start_matches('@')
+                    ));
+                    if text.len() > 1 && !self.app.is_placeholder(&text) {
+                        found = Some(text);
+                        break;
+                    }
+                }
+            }
+        }
+        self.back()?;
+        self.find1(&p.account_label, t.field)?;
+        Ok(found)
+    }
+
+    /// Why the account can't be told: the made-up handle stayed. Waiting fixes it (TikTok loads
+    /// the real one sooner or later), so the post is tried again later.
+    fn placeholder_stays(&self, shown: &str) -> Error {
+        Error::PhoneBlocked {
+            serial: self.dev.serial().clone(),
+            why: format!(
+                "TikTok shows {shown} instead of the account's handle, so hive can't tell which account \
+                 it is on: open the Profile tab on the phone until the real handle shows"
+            ),
+        }
+    }
+
     /// The account TikTok is on.
     pub fn current_account(&mut self) -> Result<Handle> {
         self.launch()?;
         match self.profile_top(true)? {
+            Some((_, text)) if self.app.is_placeholder(&text) => Err(self.placeholder_stays(&text)),
             Some((_, text)) => Handle::new(&text),
             None => Err(Error::App(
                 "couldn't read which account TikTok is on".into(),
@@ -240,7 +366,14 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         if Handle::new(&text).ok().as_ref() == Some(handle) {
             return Ok(());
         }
-        (self.say)(&format!("TikTok is on {text}: switching to @{handle}"));
+        if self.app.is_placeholder(&text) {
+            // which account it really is gets checked after the switch, as for any other
+            (self.say)(&format!(
+                "TikTok doesn't show which account it is on: switching to @{handle}"
+            ));
+        } else {
+            (self.say)(&format!("TikTok is on {text}: switching to @{handle}"));
+        }
         let switcher = self.name_above(&label)?;
         let mut choice = None;
         if let Some(s) = &switcher {
@@ -264,13 +397,18 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         };
         self.tap(&choice)?;
         let deadline = Instant::now() + App::secs(t.switch);
+        let mut last = String::new();
         loop {
             if let Some((_, now)) = self.profile_top(false)? {
                 if Handle::new(&now).ok().as_ref() == Some(handle) {
                     return Ok(());
                 }
+                last = now;
             }
             if Instant::now() >= deadline {
+                if self.app.is_placeholder(&last) {
+                    return Err(self.placeholder_stays(&last));
+                }
                 return Err(Error::App(format!(
                     "TikTok didn't switch to @{handle}: switch to it in the app yourself"
                 )));
@@ -518,11 +656,29 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     }
 
     /// Replace what a box holds with `text`, then put the keyboard away so it covers nothing.
-    /// TikTok turns typed #hashtags into hashtags by itself.
+    /// TikTok turns typed #hashtags into hashtags by itself, but while the text ends on one (or
+    /// on an @mention) it keeps a list of suggestions open over the post screen, which hid the
+    /// rest of the steps: a space after it closes the list, and TikTok trims it when posting.
     fn type_into(&mut self, el: &ElementId, text: &str) -> Result<()> {
         self.tap(el)?;
-        self.ui.set_text(el, text)?;
-        self.hide_keyboard()
+        let last = text.split_whitespace().last().unwrap_or_default();
+        if last.starts_with('#') || last.starts_with('@') {
+            self.ui.set_text(el, &format!("{text} "))?;
+        } else {
+            self.ui.set_text(el, text)?;
+        }
+        self.hide_keyboard()?;
+        self.settle_post_screen()
+    }
+
+    /// Back to the post screen itself once something was typed: if its Post button can't be
+    /// found, a suggestions list or a popup still covers it, and one Back closes it.
+    fn settle_post_screen(&mut self) -> Result<()> {
+        let post = self.app.post_screen.post.clone();
+        if self.ui.find_all(&sel(&post), None)?.is_empty() && self.find1(&post, 1.0)?.is_none() {
+            self.back()?;
+        }
+        Ok(())
     }
 
     fn pill(&mut self) -> Result<String> {

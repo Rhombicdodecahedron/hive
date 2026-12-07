@@ -13,6 +13,15 @@ pub struct Profile {
     pub named_button: String,
     pub switch_sheet: String,
     pub account_choice: String,
+    pub placeholder_prefix: String,
+    pub edit_profile: String,
+    pub username_row: String,
+    pub row_value: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Obstacles {
+    pub dismiss: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -77,6 +86,7 @@ pub struct App {
     pub picker: Picker,
     pub editor: Editor,
     pub post_screen: PostScreen,
+    pub obstacles: Obstacles,
     pub timeouts: Timeouts,
     pub pauses: Pauses,
 }
@@ -126,6 +136,14 @@ impl App {
         // handles are letters, digits, "_" and "."; a "." has to match itself
         let literal = handle.as_str().replace('.', "[.]");
         Selector::ui(self.profile.account_choice.replace("{handle}", &literal))
+    }
+
+    /// Whether an "@handle" read off the profile is TikTok's made-up stand-in ("@user" and
+    /// digits) rather than the account's own.
+    pub fn is_placeholder(&self, label: &str) -> bool {
+        let rest = label.trim_start_matches('@');
+        rest.strip_prefix(self.profile.placeholder_prefix.as_str())
+            .is_some_and(|digits| digits.len() >= 5 && digits.chars().all(|c| c.is_ascii_digit()))
     }
 
     pub fn visibility_name(&self, v: Visibility) -> &str {
@@ -189,5 +207,16 @@ mod tests {
             app.shown_visibility("Only you can view this post"),
             Some(Visibility::OnlyYou)
         );
+    }
+
+    #[test]
+    fn a_made_up_handle_is_told_from_a_real_one() {
+        let app = App::default();
+        assert!(app.is_placeholder("@user7395027716"));
+        assert!(app.is_placeholder("user58201"));
+        assert!(!app.is_placeholder("@user"), "too short to be made up");
+        assert!(!app.is_placeholder("@username_clips"));
+        assert!(!app.is_placeholder("@nosecond.date"));
+        assert!(!app.is_placeholder("@user12a45678"));
     }
 }
