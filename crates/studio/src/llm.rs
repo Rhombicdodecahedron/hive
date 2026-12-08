@@ -1,5 +1,6 @@
-//! The LLM port, and its two adapters: any OpenAI-compatible server (OpenAI, Ollama,
-//! OpenRouter, Groq, LM Studio…) and Anthropic's Messages API.
+//! The LLM port, and its adapters: any OpenAI-compatible server (OpenAI, Ollama, OpenRouter,
+//! Groq, LM Studio…), Anthropic's Messages API, and Claude Code's `claude -p` (a Claude
+//! subscription instead of an API key).
 
 use std::time::Duration;
 
@@ -184,5 +185,152 @@ impl Llm for Anthropic {
 
     fn name(&self) -> String {
         format!("anthropic {}", self.model)
+    }
+}
+
+/// `claude -p` on this computer, signed in with a Claude subscription: no API key. Pictures
+/// are written next to it and read with Claude Code's Read tool; nothing else is allowed.
+pub struct ClaudeCode {
+    bin: String,
+    model: String,
+}
+
+impl ClaudeCode {
+    pub fn new(bin: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            bin: bin.into(),
+            model: model.into(),
+        }
+    }
+
+    fn fail(&self, message: impl Into<String>) -> Error {
+        Error::Llm {
+            name: self.name(),
+            message: message.into(),
+        }
+    }
+}
+
+impl Llm for ClaudeCode {
+    fn ask(&self, system: &str, parts: &[Part]) -> Result<String> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let dir = std::env::temp_dir().join(format!(
+            "hive-claude-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).map_err(|e| Error::Write {
+            path: dir.clone(),
+            message: e.to_string(),
+        })?;
+        let mut prompt = String::new();
+        let mut pictures = 0;
+        for p in parts {
+            match p {
+                Part::Text(t) => {
+                    prompt.push_str(t);
+                    prompt.push_str("\n\n");
+                }
+                Part::Png(png) => {
+                    pictures += 1;
+                    let name = format!("picture-{pictures}.png");
+                    std::fs::write(dir.join(&name), png).map_err(|e| Error::Write {
+                        path: dir.join(&name),
+                        message: e.to_string(),
+                    })?;
+                    prompt.push_str(&format!("[picture: ./{name}]\n\n"));
+                }
+            }
+        }
+        if pictures > 0 {
+            prompt.push_str(
+                "Open every [picture: …] above with the Read tool and look at it before you answer.\n",
+            );
+        }
+        let tools = if pictures > 0 { "Read" } else { "" };
+        let child = Command::new(&self.bin)
+            .current_dir(&dir)
+            .args(["-p", "--model", &self.model, "--output-format", "text"])
+            .args(["--system-prompt", system])
+            .args(["--tools", tools, "--allowedTools", tools])
+            .args([
+                "--no-session-persistence",
+                "--strict-mcp-config",
+                "--max-turns",
+                "12",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        let result = (|| {
+            let mut child = child.map_err(|_| Error::Missing("claude (Claude Code)"))?;
+            child
+                .stdin
+                .take()
+                .ok_or_else(|| self.fail("couldn't be given the question"))?
+                .write_all(prompt.as_bytes())
+                .map_err(|e| self.fail(e.to_string()))?;
+            let out = child
+                .wait_with_output()
+                .map_err(|e| self.fail(e.to_string()))?;
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if !out.status.success() || text.is_empty() {
+                let said = String::from_utf8_lossy(&out.stderr);
+                let said = if said.trim().is_empty() {
+                    &text
+                } else {
+                    said.trim()
+                };
+                return Err(self.fail(format!(
+                    "didn't answer ({}): is `claude` signed in on this computer? Run `claude` once to sign in",
+                    said.lines().last().unwrap_or("no message")
+                )));
+            }
+            Ok(text)
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+
+    fn name(&self) -> String {
+        format!("claude code {}", self.model)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod claude_code_tests {
+    use super::*;
+
+    #[test]
+    fn claude_p_gets_the_question_on_stdin_and_the_pictures_beside_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("hive-fake-claude-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("claude");
+        // says its model, whether the picture is there, and the question's first line
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = --model ] && m=$2; shift; done\n\
+             test -f picture-1.png && p=yes || p=no\nprintf '%s %s ' \"$m\" \"$p\"; head -n1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let c = ClaudeCode::new(bin.to_str().unwrap(), "opus");
+        let got = c
+            .ask(
+                "pick moments",
+                &[Part::Text("first line".into()), Part::Png(vec![1, 2, 3])],
+            )
+            .unwrap();
+        assert_eq!(got, "opus yes first line");
+        let none = ClaudeCode::new(dir.join("missing").to_str().unwrap(), "sonnet");
+        assert!(matches!(none.ask("s", &[]), Err(Error::Missing(_))));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -206,7 +206,9 @@ guidelines = "Hashtags: #gta6 #gta6fr. Address the viewer informally."
 ```
 
 With `llm = "anthropic"` the key goes in `ANTHROPIC_API_KEY`; for OpenAI, in
-`OPENAI_API_KEY` (Ollama needs none). With `transcriber = "whisper"`, set
+`OPENAI_API_KEY` (Ollama needs none). With `llm = "claude"`, hive asks `claude -p` (Claude
+Code, signed in once with your Claude subscription: no API key), with `model = "sonnet"` or
+`"opus"`. With `transcriber = "whisper"`, set
 `whisper_model` to a ggml model file for `whisper-cli`. A video that already has its
 `<name>.words.json` next to it (`[{"w", "s", "e"}]`) isn't transcribed again.
 

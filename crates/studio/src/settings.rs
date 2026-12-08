@@ -3,7 +3,7 @@
 //!
 //! ```toml
 //! [studio]
-//! llm = "openai"                       # or "anthropic"
+//! llm = "openai"                       # or "anthropic", or "claude" (Claude Code, no API key)
 //! base_url = "http://saturn:11434/v1"  # Ollama; default https://api.openai.com/v1
 //! model = "qwen2.5vl:7b"
 //! transcriber = "elevenlabs"           # or "whisper"
@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::llm::{Anthropic, Llm, OpenAi};
+use crate::llm::{Anthropic, ClaudeCode, Llm, OpenAi};
 use crate::studio::Options;
 use crate::transcribe::{ElevenLabs, Transcriber, WhisperCpp};
 use crate::{Error, Result};
@@ -23,8 +23,11 @@ use crate::{Error, Result};
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// "openai" (any OpenAI-compatible server) or "anthropic"; none: an MCP client picks.
+    /// "openai" (any OpenAI-compatible server), "anthropic", or "claude" (`claude -p`, signed
+    /// in with a Claude subscription); none: an MCP client picks.
     pub llm: Option<String>,
+    /// For "claude": Claude Code's command (default "claude").
+    pub claude_bin: Option<String>,
     pub model: Option<String>,
     /// For "openai": the server, up to /v1.
     pub base_url: Option<String>,
@@ -77,8 +80,13 @@ impl Settings {
                 let key = env(self.api_key_env.as_deref().unwrap_or("OPENAI_API_KEY"));
                 Ok(Some(Box::new(OpenAi::new(base, key, model))))
             }
+            Some("claude") => {
+                let bin = self.claude_bin.as_deref().unwrap_or("claude");
+                let model = self.model.as_deref().unwrap_or("sonnet");
+                Ok(Some(Box::new(ClaudeCode::new(bin, model))))
+            }
             Some(other) => Err(Error::Setup(format!(
-                "studio.llm is \"{other}\": use \"openai\" or \"anthropic\""
+                "studio.llm is \"{other}\": use \"openai\", \"anthropic\" or \"claude\""
             ))),
         }
     }
