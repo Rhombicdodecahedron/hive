@@ -16,6 +16,11 @@ that shows on screen: a habit that no longer works, something bigger, something 
 3. A secret or easter egg only when it is found in the clip. Never a teaser (\"to be \
 continued\", \"part 1\" cut before the payoff).
 
+For a stream, lines marked [chat] say how its viewers reacted live: a burst of messages, \
+laughs (\"mdr\", \"kekw\", \"lul\", 😂) or shock (\"wtf\", \"omg\") right after something \
+happened marks a moment they lived. Prefer those moments when what is said and shown \
+backs it up; never cut the chat line itself into a clip's times.
+
 What doesn't work: long explanations or opinions, tutorials, menus, maps, inventories, \
 loading screens, night scenes where little can be seen, and anything that needs the rest of \
 the video to make sense.

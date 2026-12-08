@@ -14,6 +14,7 @@
 //! `hive mcp`, from the same transcript and pictures.
 
 pub mod b64;
+pub mod chat;
 mod error;
 pub mod llm;
 pub mod media;

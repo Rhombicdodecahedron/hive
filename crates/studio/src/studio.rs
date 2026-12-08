@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::chat;
 use crate::llm::{Llm, Part};
 use crate::media::Media;
 use crate::moment::{self, Moment, Segment};
@@ -204,7 +205,17 @@ impl Studio {
         let duration = self.media.duration(video)?;
         let title = Self::title(video);
         let system = prompt::pick_system(&opts.guidelines);
-        let windows = windows(&words::transcript(words), WINDOW_CHARS);
+        let mut transcript = words::transcript(words);
+        if let Some(msgs) = chat::load(video) {
+            let b = chat::bursts(&msgs);
+            say(&format!(
+                "chat: {} messages, {} moments where it reacted",
+                msgs.len(),
+                b.len()
+            ));
+            transcript = chat::annotate(&transcript, &b);
+        }
+        let windows = windows(&transcript, WINDOW_CHARS);
         let mut found = Vec::new();
         for (i, text) in windows.iter().enumerate() {
             if windows.len() > 1 {
