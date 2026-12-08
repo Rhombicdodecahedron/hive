@@ -914,11 +914,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     // --- the editor and the post screen -------------------------------------------------------
 
     fn hide_keyboard(&mut self) -> Result<()> {
-        let shown = self
-            .dev
-            .shell("dumpsys input_method | grep -c 'mInputShown=true'")
-            .unwrap_or_default();
-        if shown.trim().parse::<u32>().unwrap_or(0) > 0 {
+        if self.keyboard_shown() {
             self.ui.key(keycode::BACK)?;
         }
         Ok(())
@@ -940,14 +936,34 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         self.settle_post_screen()
     }
 
-    /// Back to the post screen itself once something was typed: if its Post button can't be
-    /// found, a suggestions list or a popup still covers it, and one Back closes it.
+    /// Back to the post screen itself once something was typed: when its Post button stays
+    /// hidden, a suggestions list still covers it (some TikTok versions keep it open after the
+    /// keyboard went), and one Back closes it. Post may only be slow to come back while the
+    /// keyboard closes, and a Back then leaves the post screen for the editor: so Post is waited
+    /// for as long as any button first, and if the Back did land on the editor, its Next goes
+    /// back to the post screen, which keeps what was typed.
     fn settle_post_screen(&mut self) -> Result<()> {
-        let post = self.app.post_screen.post.clone();
-        if self.ui.find_all(&sel(&post), None)?.is_empty() && self.find1(&post, 1.0)?.is_none() {
-            self.back()?;
+        let (post, field) = (self.app.post_screen.post.clone(), self.app.timeouts.field);
+        if self.find1(&post, field)?.is_some() {
+            return Ok(());
+        }
+        self.back()?;
+        if self.find1(&post, field)?.is_none()
+            && let Some(next) = self.find1(&self.app.editor.next.clone(), 1.0)?
+        {
+            self.tap(&next)?;
         }
         Ok(())
+    }
+
+    fn keyboard_shown(&self) -> bool {
+        self.dev
+            .shell("dumpsys input_method | grep -c 'mInputShown=true'")
+            .unwrap_or_default()
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(0)
+            > 0
     }
 
     fn pill(&mut self) -> Result<String> {

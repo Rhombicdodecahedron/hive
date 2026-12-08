@@ -47,6 +47,10 @@ struct FakeTikTok {
     suggestions: bool,
     /// Some TikTok versions keep the suggestions open after a space too, until Back.
     sticky_suggestions: bool,
+    /// Post doesn't show again once the description is typed (the screen still settling)…
+    post_slow: bool,
+    /// …until a Back, which on the post screen goes back to the editor, as on a real phone.
+    post_hidden: bool,
     /// How many more reads of the profile label give a made-up "@user…" handle.
     placeholder: usize,
     /// How many reads go wrong after each switch.
@@ -82,6 +86,8 @@ impl FakeTikTok {
             popup: false,
             suggestions: false,
             sticky_suggestions: false,
+            post_slow: false,
+            post_hidden: false,
             placeholder: 0,
             placeholder_after_switch: 0,
             edit_profile: false,
@@ -157,6 +163,9 @@ impl Ui for FakeTikTok {
             });
         }
         let covered = self.screen == Posting && self.suggestions;
+        if self.screen == Posting && self.post_hidden && s.contains("text(\"Post\")") {
+            return Ok(vec![]);
+        }
         let found = match self.screen {
             _ if covered
                 && !s.contains("Writing a long description")
@@ -335,6 +344,7 @@ impl Ui for FakeTikTok {
         match el.0.as_str() {
             "caption" => {
                 self.caption = text.into();
+                self.post_hidden = std::mem::take(&mut self.post_slow);
                 self.suggestions = text
                     .split_whitespace()
                     .last()
@@ -385,6 +395,9 @@ impl Ui for FakeTikTok {
                 self.sheet = false;
             } else if self.suggestions {
                 self.suggestions = false;
+            } else if self.screen == Screen::Posting {
+                self.screen = Screen::Editor;
+                self.post_hidden = false;
             } else if matches!(
                 self.screen,
                 Screen::EditProfile | Screen::Switcher | Screen::Player
@@ -650,6 +663,25 @@ fn hashtag_suggestions_left_open_are_closed_before_going_on() {
     assert_eq!(
         (ui.visibility.as_str(), ui.screen),
         ("Friends", Screen::Done)
+    );
+}
+
+#[test]
+fn a_back_that_lands_on_the_editor_goes_back_to_the_post_screen() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    let dev = device();
+    let mut say = |_: &str| {};
+    let mut p = video("pixelheist");
+    p.caption = "fin du film".into();
+    ui.post_slow = true;
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&p)
+        .unwrap();
+    assert!(report.posted && report.problems.is_empty(), "{report:?}");
+    assert_eq!(
+        (ui.caption.as_str(), ui.screen),
+        ("fin du film", Screen::Done)
     );
 }
 

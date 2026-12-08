@@ -303,10 +303,37 @@ impl Hive {
             return Err((e, pushed));
         }
         let mut tiktok = TikTok::new(&mut session, dev, &self.app, say).with_cancel(cancel.clone());
-        match tiktok.publish_here(post) {
+        let result = tiktok.publish_here(post);
+        // what the phone showed when a step went wrong: what fixing it starts from
+        if result.as_ref().map_or(true, |r| !r.problems.is_empty())
+            && let Ok(xml) = tiktok.screen_xml()
+            && let Some(path) = self.keep_screen(dev.serial(), &stamp, &xml)
+        {
+            say(&format!("the phone's screen is kept in {}", path.display()));
+        }
+        match result {
             Ok(report) => Ok((report, pushed)),
             Err(e) => Err((e, pushed)),
         }
+    }
+
+    /// Keep the screen's XML of a post that went wrong, the last 30 only: it holds the
+    /// account's notifications and handles, so it stays on this computer.
+    fn keep_screen(&self, serial: &Serial, stamp: &str, xml: &str) -> Option<PathBuf> {
+        let dir = self.home.data_dir.join("screens");
+        fs::create_dir_all(&dir).ok()?;
+        let path = dir.join(format!("{stamp}-{serial}.xml"));
+        fs::write(&path, xml).ok()?;
+        let mut all: Vec<PathBuf> = fs::read_dir(&dir)
+            .ok()?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "xml"))
+            .collect();
+        all.sort();
+        for old in all.iter().rev().skip(30) {
+            let _ = fs::remove_file(old);
+        }
+        Some(path)
     }
 
     /// Wake the phone, open TikTok and read the account it is on.
