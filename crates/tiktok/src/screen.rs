@@ -98,9 +98,9 @@ pub fn nodes(xml: &str) -> Vec<Node> {
         .collect()
 }
 
-/// "684", "1,494", "12.5K", "1.2M": a count as TikTok writes it.
+/// "684", "1,494", "12.5K", "1.2M", "4 views": a count as TikTok writes it.
 pub fn count(s: &str) -> Option<u64> {
-    let s = s.trim().replace([',', '\u{a0}', ' '], "");
+    let s = s.split_whitespace().next()?.replace([',', '\u{a0}'], "");
     let (num, times) = match s.chars().last()? {
         'K' | 'k' => (&s[..s.len() - 1], 1_000.0),
         'M' | 'm' => (&s[..s.len() - 1], 1_000_000.0),
@@ -148,6 +148,7 @@ mod tests {
         assert_eq!(count("12.5K"), Some(12_500));
         assert_eq!(count("1.2M"), Some(1_200_000));
         assert_eq!(count("Add 1st"), None);
+        assert_eq!(count("4 views"), Some(4));
         assert_eq!(count(""), None);
     }
 }

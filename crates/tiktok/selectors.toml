@@ -52,10 +52,11 @@ welcome_sheets = [
 # A posted video in the profile's grid shows its views (drafts and videos TikTok won't
 # recommend show none); a tap on it opens the video.
 tile_views = 'new UiSelector().resourceIdMatches(".*:id/tv_play_count")'
-# Only one's own videos have "More insights" in the bar under them.
-own_marker = 'new UiSelector().resourceIdMatches(".*:id/tv_insights_more_data")'
+# Only one's own videos have a bar under them: "More insights", or on a video a few hours old
+# "4 views" and "Privacy settings".
+own_marker = 'new UiSelector().resourceIdMatches(".*:id/(tv_insights_more_data|view_entrance_text)")'
 # The rest is read off the player's XML in one go. The bar under one's own video: an icon
-# (content-desc), its count just right of it.
+# (content-desc), its count just right of it ("684", or "4 views").
 views_icon = "Play"
 shares_icon = "Share"
 # The right-hand buttons say their counts in their content-desc: "Like video. 23 likes",

@@ -411,12 +411,24 @@ impl Ui for FakeTikTok {
 <android.widget.Button text="" content-desc="Add or remove this video from Favorites." resource-id="" bounds="[888,1428][1080,1608]"/>
 <android.widget.TextView text="3" content-desc="" resource-id="com.zhiliaoapp.musically:id/id4" bounds="[888,1562][1080,1588]"/>
 <X.08le text="{caption}" content-desc="" resource-id="com.zhiliaoapp.musically:id/desc" bounds="[36,1815][840,1923]"/>
-<android.widget.ImageView text="" content-desc="Play" resource-id="" bounds="[36,2158][84,2206]"/>
+{bar}
+</hierarchy>"#,
+            bar = if self.playing == 1 {
+                // a video a few hours old: "4 views" and "Privacy settings"
+                format!(
+                    r#"<android.widget.ImageView text="" content-desc="Play" resource-id="com.zhiliaoapp.musically:id/view_entrance_play_vv_icon" bounds="[48,2152][108,2212]"/>
+<android.widget.TextView text="{views} views" content-desc="" resource-id="com.zhiliaoapp.musically:id/view_entrance_text" bounds="[126,2155][282,2209]"/>
+<android.widget.Button text="Privacy settings" content-desc="" resource-id="com.zhiliaoapp.musically:id/t5n" bounds="[672,2116][1062,2250]"/>"#
+                )
+            } else {
+                format!(
+                    r#"<android.widget.ImageView text="" content-desc="Play" resource-id="" bounds="[36,2158][84,2206]"/>
 <android.widget.TextView text="{views}" content-desc="" resource-id="com.zhiliaoapp.musically:id/liq" bounds="[99,2154][186,2211]"/>
 <android.widget.ImageView text="" content-desc="Share" resource-id="" bounds="[198,2158][246,2206]"/>
 <android.widget.TextView text="0" content-desc="" resource-id="com.zhiliaoapp.musically:id/lit" bounds="[261,2154][290,2211]"/>
-<android.widget.TextView text="More insights" content-desc="" resource-id="com.zhiliaoapp.musically:id/tv_insights_more_data" bounds="[710,2152][1044,2212]"/>
-</hierarchy>"#
+<android.widget.TextView text="More insights" content-desc="" resource-id="com.zhiliaoapp.musically:id/tv_insights_more_data" bounds="[710,2152][1044,2212]"/>"#
+                )
+            }
         ))
     }
     fn is_alive(&mut self) -> bool {
