@@ -96,6 +96,13 @@ enum Command {
         /// The phone's serial; leave out to let any phone holding the account post.
         phone: Option<Serial>,
     },
+    /// Add a TikTok account to a phone: TikTok mails a code to the address, you type it here.
+    SignIn {
+        /// The account's email address.
+        email: String,
+        #[arg(long)]
+        phone: Option<Serial>,
+    },
     /// A picture of the phone's screen, or its UI elements as XML (to fix a selector).
     Screen {
         #[arg(long)]
@@ -349,6 +356,18 @@ fn run(cli: Cli) -> Result<()> {
                     }
                 }
             }
+        }
+        Command::SignIn { email, phone } => {
+            let hive = Hive::open()?;
+            let p = pick_phone(&hive, phone)?;
+            let mut say = |s: &str| println!("{s}");
+            hive.sign_in(&p, &email, &mut say)?;
+            print!("the code TikTok mailed to {email}: ");
+            std::io::Write::flush(&mut std::io::stdout())?;
+            let mut code = String::new();
+            std::io::stdin().read_line(&mut code)?;
+            let h = hive.sign_in_code(&p, code.trim(), &mut say)?;
+            println!("@{h} is on the phone");
         }
         Command::Screen { phone, xml, out } => {
             let hive = Hive::open()?;

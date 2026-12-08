@@ -417,6 +417,130 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         }
     }
 
+    // --- signing in another account -----------------------------------------------------------
+
+    /// Profile, the account's name, "Add account", then the email and Continue: up to the
+    /// screen asking for the code TikTok mails to that address. The phone is left there for
+    /// `finish_sign_in`; anything else (a puzzle, a password asked) is left for a person.
+    pub fn start_sign_in(&mut self, email: &str) -> Result<()> {
+        let t = self.app.timeouts.clone();
+        let s = self.app.sign_in.clone();
+        let email = email.trim();
+        if !email.contains('@') || email.contains(char::is_whitespace) {
+            return Err(Error::Invalid(format!(
+                "\"{email}\" isn't an email address"
+            )));
+        }
+        self.launch()?;
+        let Some((label, _)) = self.profile_top(true)? else {
+            return Err(Error::App("couldn't open TikTok's profile".into()));
+        };
+        let Some(name) = self.name_above(&label)? else {
+            return Err(Error::App(
+                "couldn't find the account's name on the profile (it opens Switch account)".into(),
+            ));
+        };
+        self.tap(&name)?;
+        if self
+            .find1(&self.app.profile.switch_sheet.clone(), t.field)?
+            .is_none()
+        {
+            return Err(Error::App("Switch account didn't open".into()));
+        }
+        let Some(add) = self.find1(&s.add_account, t.field)? else {
+            self.back()?;
+            return Err(Error::App("no \"Add account\" in Switch account".into()));
+        };
+        (self.say)("adding an account");
+        self.tap(&add)?;
+        let way = self.find(&[sel(&s.phone_email), sel(&s.another_account)], t.launch)?;
+        if way.is_some() && self.find1(&s.phone_email, 0.0)?.is_none() {
+            // "Welcome back" to an account signed in before
+            if let Some(another) = self.find1(&s.another_account, 0.0)? {
+                self.tap(&another)?;
+            }
+        }
+        let Some(phone_email) = self.find1(&s.phone_email, t.launch)? else {
+            return Err(Error::App(
+                "TikTok didn't offer to log in with an email: look at the phone".into(),
+            ));
+        };
+        self.tap(&phone_email)?;
+        let Some(tab) = self.find1(&s.email_tab, t.launch)? else {
+            return Err(Error::App("no Email tab on TikTok's log-in screen".into()));
+        };
+        self.tap(&tab)?;
+        let Some(field) = self.find1(&s.email_field, t.field)? else {
+            return Err(Error::App(
+                "no box for the email on TikTok's log-in screen".into(),
+            ));
+        };
+        self.tap(&field)?;
+        self.ui.set_text(&field, email)?;
+        let Some(next) = self.find1(&s.next, t.field)? else {
+            return Err(Error::App("no Continue button after the email".into()));
+        };
+        self.tap(&next)?;
+        (self.say)("email sent: waiting for TikTok to ask for the code");
+        if self.find1(&s.code_screen, t.code)?.is_none() {
+            return Err(Error::App(
+                "TikTok didn't ask for a code: check the address, or look at the phone (a puzzle to solve, a password asked)".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The code from the email into "Verify email"; then the account TikTok is now on.
+    pub fn finish_sign_in(&mut self, code: &str) -> Result<Handle> {
+        let t = self.app.timeouts.clone();
+        let s = self.app.sign_in.clone();
+        let code = code.trim();
+        if !(4..=8).contains(&code.len()) || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(Error::Invalid(
+                "the code is the 4 to 8 letters or digits in TikTok's email".into(),
+            ));
+        }
+        if self.find1(&s.code_screen, t.field)?.is_none() {
+            return Err(Error::App(
+                "the phone isn't asking for a code anymore: start again".into(),
+            ));
+        }
+        let Some(field) = self.find1(&s.code_field, t.field)? else {
+            return Err(Error::App("no box for the code".into()));
+        };
+        self.tap(&field)?;
+        self.ui.set_text(&field, code)?;
+        if !self.gone(&s.code_screen, t.code)? {
+            return Err(Error::Invalid(
+                "TikTok didn't take the code: check it, or ask for a new one".into(),
+            ));
+        }
+        (self.say)("signed in: reading which account it is");
+        self.hide_keyboard()?;
+        for _ in 0..3 {
+            self.close_welcome_sheets()?;
+            if let Some((_, text)) = self.profile_top(false)? {
+                if self.app.is_placeholder(&text) {
+                    return Err(self.placeholder_stays(&text));
+                }
+                return Handle::new(&text);
+            }
+        }
+        Err(Error::App(
+            "signed in, but couldn't read which account it is: look at the phone".into(),
+        ))
+    }
+
+    fn close_welcome_sheets(&mut self) -> Result<()> {
+        for s in self.app.sign_in.welcome_sheets.clone() {
+            if !self.ui.find_all(&sel(&s), None)?.is_empty() {
+                (self.say)("closing a welcome sheet");
+                self.back()?;
+            }
+        }
+        Ok(())
+    }
+
     // --- the picker ---------------------------------------------------------------------------
 
     /// How many files the picker's "Next (n)" says are picked.

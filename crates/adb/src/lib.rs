@@ -15,7 +15,7 @@ use hive_core::{Device, Error, Phone, Result, STATUS_SCRIPT, Serial, parse_devic
 
 pub use command::AdbDevice;
 pub use gallery::{GalleryKind, Pushed, push_to_gallery, remove_from_gallery};
-pub use session::{Restore, open_up, rest};
+pub use session::{Restore, open_up, rest, rest_here};
 
 /// The adb program.
 #[derive(Debug, Clone)]

@@ -70,6 +70,10 @@ hive phones
 hive check          # opens TikTok and reads the account it's on
 ```
 
+To add an account to a phone from the computer, `hive sign-in you@example.com`: Hive goes
+through TikTok's "Add account" with that address, TikTok mails a code, you type it in the
+terminal.
+
 The first time, Hive installs its UI server on the phone (from an Appium install on
 your computer if there is one, otherwise from the server's GitHub releases).
 
@@ -139,6 +143,8 @@ the planned posts and what each post did, and a JSON API for your own tools:
 | `POST /api/phones/{serial}/check` | Read the account TikTok is on |
 | `GET /api/phones/{serial}/screen.png` | The phone's screen |
 | `GET /api/phones/{serial}/screen.xml` | The screen's elements as XML |
+| `POST /api/phones/{serial}/sign-in` | Add an account: `{"email"}`, up to TikTok asking for the code it mailed → a job |
+| `POST /api/phones/{serial}/sign-in-code` | `{"code"}` → a job whose result is the `account` now signed in |
 | `POST /api/phones/{serial}/tap`, `swipe`, `key`, `text` | A hand on the phone: `{"x", "y"}`, `{"x1", "y1", "x2", "y2", "ms"}`, `{"key": "back"}` (or `home`, `enter`, `erase`), `{"text"}`; refused while a post runs on it |
 
 `hive serve` listens on 127.0.0.1 only: anyone who can reach it can post on your

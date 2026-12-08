@@ -6,7 +6,9 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
-use hive_adb::{Adb, AdbDevice, GalleryKind, open_up, push_to_gallery, remove_from_gallery, rest};
+use hive_adb::{
+    Adb, AdbDevice, GalleryKind, open_up, push_to_gallery, remove_from_gallery, rest, rest_here,
+};
 use hive_core::{
     Cancel, Device, Error, Handle, Media, Phone, PhoneMemory, PhoneNotes, Post, PostReport, Serial,
     choose_phones,
@@ -326,6 +328,58 @@ impl Hive {
         let handle = result?;
         self.remember(|m| m.has(serial, &handle, &now()));
         Ok(handle)
+    }
+
+    /// Sign another account in to TikTok, first half: up to the screen asking for the code
+    /// TikTok mails to `email`. The phone is left there, for `sign_in_code`.
+    pub fn sign_in(
+        &self,
+        serial: &Serial,
+        email: &str,
+        say: &mut dyn FnMut(&str),
+    ) -> Result<(), Error> {
+        let _lock = PhoneLock::take(&self.home, serial).ok_or_else(|| Error::PhoneBlocked {
+            serial: serial.clone(),
+            why: "busy posting".into(),
+        })?;
+        let dev = self.device(serial);
+        let restore = open_up(&dev)?;
+        let result = (|| {
+            ensure_installed(&dev, &self.home.apks_dir())?;
+            let mut session = Session::start(dev.clone())?;
+            TikTok::new(&mut session, &dev, &self.app, say).start_sign_in(email)
+        })();
+        // the screen stays where it is: the code comes next, or a person looks at what's wrong
+        rest_here(&dev, &restore);
+        result
+    }
+
+    /// Sign-in, second half: the code from TikTok's email, then the account it signed in to.
+    pub fn sign_in_code(
+        &self,
+        serial: &Serial,
+        code: &str,
+        say: &mut dyn FnMut(&str),
+    ) -> Result<Handle, Error> {
+        let _lock = PhoneLock::take(&self.home, serial).ok_or_else(|| Error::PhoneBlocked {
+            serial: serial.clone(),
+            why: "busy posting".into(),
+        })?;
+        let dev = self.device(serial);
+        let restore = open_up(&dev)?;
+        let result = (|| {
+            let mut session = Session::start(dev.clone())?;
+            TikTok::new(&mut session, &dev, &self.app, say).finish_sign_in(code)
+        })();
+        match &result {
+            Ok(handle) => {
+                rest(&dev, &restore);
+                self.remember(|m| m.has(serial, handle, &now()));
+            }
+            // still on the code screen for another try
+            Err(_) => rest_here(&dev, &restore),
+        }
+        result
     }
 
     /// Install the UI server on the phone. True when it was missing.

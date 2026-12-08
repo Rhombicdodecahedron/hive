@@ -764,6 +764,37 @@ fn route(state: &Shared, method: &Method, parts: &[&str], body: &str) -> Result<
                         });
                     (202, json!({"job": id}))
                 }
+                "sign-in" => {
+                    let v: Value = serde_json::from_str(body).context("the body isn't JSON")?;
+                    let email = v["email"].as_str().unwrap_or_default().to_owned();
+                    let id = state.start_job(
+                        "sign-in",
+                        format!("sign in on {s}"),
+                        None,
+                        move |st, _, say| {
+                            st.hive.sign_in(&s, &email, say)?;
+                            say("TikTok asks for the code it mailed");
+                            Ok(json!({"code": true}))
+                        },
+                    );
+                    (202, json!({"job": id}))
+                }
+                "sign-in-code" => {
+                    let v: Value = serde_json::from_str(body).context("the body isn't JSON")?;
+                    let code = v["code"].as_str().unwrap_or_default().to_owned();
+                    let id = state.start_job(
+                        "sign-in",
+                        format!("sign-in code on {s}"),
+                        None,
+                        move |st, _, say| {
+                            let h = st.hive.sign_in_code(&s, &code, say)?;
+                            say(&format!("signed in to @{h}"));
+                            st.refresh_phones_soon();
+                            Ok(json!({"account": h}))
+                        },
+                    );
+                    (202, json!({"job": id}))
+                }
                 "tap" | "swipe" | "key" | "text" => {
                     let hand = hand(action, body)?;
                     state.hive.hand(&s, &hand)?;

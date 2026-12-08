@@ -87,6 +87,19 @@ pub fn open_up(dev: &impl Device) -> Result<Restore> {
     Ok(restore)
 }
 
+/// The phone's own "stay awake" and banner settings back, the screen left as it is: for a job
+/// that stops halfway on purpose (a sign-in waiting for its code). Best effort.
+pub fn rest_here(dev: &impl Device, restore: &Restore) {
+    let stay_on = restore.stay_on.as_deref().unwrap_or("0");
+    let heads_up = match restore.heads_up.as_deref() {
+        Some(v) => format!("settings put global heads_up_notifications_enabled {v}"),
+        None => "settings delete global heads_up_notifications_enabled".into(),
+    };
+    let _ = dev.shell(&format!(
+        "settings put global stay_on_while_plugged_in {stay_on}; {heads_up}"
+    ));
+}
+
 /// Back to rest: the phone's own "stay awake" and banner settings, the home screen, the screen
 /// off. Best effort.
 pub fn rest(dev: &impl Device, restore: &Restore) {

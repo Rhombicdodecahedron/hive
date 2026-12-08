@@ -27,6 +27,27 @@ edit_profile = 'new UiSelector().text("Edit profile")'
 username_row = 'new UiSelector().text("Username")'
 row_value = 'new UiSelector().className("android.widget.TextView")'
 
+[sign_in]
+# "Switch account" ends with "Add account".
+add_account = 'new UiSelector().className("android.widget.Button").description("Add account")'
+# When TikTok remembers an account signed in before ("Welcome back"), it offers that one first.
+another_account = 'new UiSelector().text("Add another account")'
+# "Log in to TikTok" is drawn as a web page: its words are content-descs, on boxes that aren't
+# the clickable ones (a tap on them still lands in the right place).
+phone_email = 'new UiSelector().description("Use phone / email / username")'
+# The Phone tab opens first, on a country code that may not be the right one.
+email_tab = 'new UiSelector().description("Email / Username")'
+email_field = 'new UiSelector().className("android.widget.EditText")'
+next = 'new UiSelector().className("android.widget.Button").text("Continue")'
+# "Verify email": TikTok mails a code at once (no password asked), typed in one box, and goes
+# on by itself once it is complete.
+code_screen = 'new UiSelector().text("Verify email")'
+code_field = 'new UiSelector().className("android.widget.EditText")'
+# Sheets a newly signed-in account gets once, over its profile; Back closes them.
+welcome_sheets = [
+  'new UiSelector().text("Your avatar, your style")',
+]
+
 [picker]
 create = 'new UiSelector().description("Create")'
 # The gallery thumbnail beside the camera's shutter.
@@ -93,6 +114,7 @@ editor = 90.0     # TikTok takes the media and shows the editor (videos take lon
 field = 5.0       # a box or button on a screen already open
 sound = 10.0      # the sounds sheet opens, a search finds something
 posted = 120.0    # the post screen goes away once Post is tapped
+code = 30.0       # TikTok mails a code and asks for it, or takes the code it was given
 
 [pauses]  # milliseconds between two steps, picked at random: a person isn't a metronome
 min = 500

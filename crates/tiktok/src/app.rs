@@ -20,6 +20,19 @@ pub struct Profile {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct SignIn {
+    pub add_account: String,
+    pub another_account: String,
+    pub phone_email: String,
+    pub email_tab: String,
+    pub email_field: String,
+    pub next: String,
+    pub code_screen: String,
+    pub code_field: String,
+    pub welcome_sheets: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct Obstacles {
     pub dismiss: Vec<String>,
 }
@@ -68,6 +81,7 @@ pub struct Timeouts {
     pub field: f64,
     pub sound: f64,
     pub posted: f64,
+    pub code: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -83,6 +97,7 @@ pub struct Pauses {
 pub struct App {
     pub package: String,
     pub profile: Profile,
+    pub sign_in: SignIn,
     pub picker: Picker,
     pub editor: Editor,
     pub post_screen: PostScreen,

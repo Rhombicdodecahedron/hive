@@ -21,6 +21,12 @@ enum Screen {
     Posting,
     EditProfile,
     Done,
+    // signing in another account
+    WelcomeBack,
+    LogIn,
+    PhoneTab,
+    EmailTab,
+    Code,
 }
 
 struct FakeTikTok {
@@ -47,6 +53,13 @@ struct FakeTikTok {
     /// Whether "Edit profile" shows the account's own handle.
     edit_profile: bool,
     switches: usize,
+    /// "Welcome back" to an account signed in before, after "Add account".
+    remembered: bool,
+    email: String,
+    /// The code TikTok mails, and the account it signs in to.
+    mailed: (String, String),
+    /// "Your avatar, your style" over a new account's profile.
+    avatar_sheet: bool,
 }
 
 impl FakeTikTok {
@@ -69,6 +82,10 @@ impl FakeTikTok {
             placeholder_after_switch: 0,
             edit_profile: false,
             switches: 0,
+            remembered: false,
+            email: String::new(),
+            mailed: ("482913".into(), "newstreamer".into()),
+            avatar_sheet: false,
         }
     }
 
@@ -126,6 +143,13 @@ impl Ui for FakeTikTok {
                 vec![]
             });
         }
+        if self.avatar_sheet {
+            return Ok(if s.contains("Your avatar, your style") {
+                ids(&["avatar_sheet"])
+            } else {
+                vec![]
+            });
+        }
         let covered = self.screen == Posting && self.suggestions;
         let found = match self.screen {
             _ if covered
@@ -144,6 +168,16 @@ impl Ui for FakeTikTok {
             Home if s.contains("clickable(true)") && s.contains("Button") => ids(&["name_btn"]),
             Home if s.contains("description(\"Create\")") => ids(&["create"]),
             Switcher if s.contains("Switch account") => ids(&["sheet"]),
+            Switcher if s.contains("description(\"Add account\")") => ids(&["add_account"]),
+            WelcomeBack if s.contains("Add another account") => ids(&["another"]),
+            LogIn if s.contains("Use phone / email / username") => ids(&["phone_email"]),
+            PhoneTab | EmailTab if s.contains("description(\"Email / Username\")") => {
+                ids(&["email_tab"])
+            }
+            EmailTab if s.contains("android.widget.EditText") => ids(&["email_field"]),
+            EmailTab if s.contains("text(\"Continue\")") => ids(&["continue"]),
+            Code if s.contains("text(\"Verify email\")") => ids(&["verify"]),
+            Code if s.contains("android.widget.EditText") => ids(&["code_field"]),
             Switcher if s.contains("descriptionMatches") => self
                 .accounts
                 .iter()
@@ -253,6 +287,11 @@ impl Ui for FakeTikTok {
         use Screen::*;
         match el.0.as_str() {
             "name_btn" => self.screen = Switcher,
+            "add_account" => self.screen = if self.remembered { WelcomeBack } else { LogIn },
+            "another" => self.screen = LogIn,
+            "phone_email" => self.screen = PhoneTab,
+            "email_tab" => self.screen = EmailTab,
+            "continue" if self.email.contains('@') => self.screen = Code,
             c if c.starts_with("choice:") => {
                 self.current = c[7..].into();
                 self.screen = Home;
@@ -287,6 +326,14 @@ impl Ui for FakeTikTok {
                     && (self.sticky_suggestions || !text.ends_with(char::is_whitespace));
             }
             "title" => self.title = text.into(),
+            "email_field" => self.email = text.into(),
+            "code_field" if text == self.mailed.0 => {
+                let new = self.mailed.1.clone();
+                self.accounts.push(new.clone());
+                self.current = new;
+                self.screen = Screen::Home;
+                self.avatar_sheet = true;
+            }
             _ => {}
         }
         Ok(())
@@ -313,7 +360,9 @@ impl Ui for FakeTikTok {
     }
     fn key(&mut self, code: u32) -> Result<()> {
         if code == keycode::BACK {
-            if self.sheet {
+            if self.avatar_sheet {
+                self.avatar_sheet = false;
+            } else if self.sheet {
                 self.sheet = false;
             } else if self.suggestions {
                 self.suggestions = false;
@@ -367,8 +416,8 @@ fn quick_app() -> App {
     app.pauses.pick_max = 0;
     let t = &mut app.timeouts;
     (
-        t.launch, t.switch, t.gallery, t.editor, t.field, t.sound, t.posted,
-    ) = (0.5, 0.5, 0.5, 0.5, 0.3, 0.3, 0.5);
+        t.launch, t.switch, t.gallery, t.editor, t.field, t.sound, t.posted, t.code,
+    ) = (0.5, 0.5, 0.5, 0.5, 0.3, 0.3, 0.5, 0.5);
     app
 }
 
@@ -606,4 +655,44 @@ fn the_account_is_never_taken_from_a_made_up_handle() {
         .current_account()
         .unwrap_err();
     assert!(err.is_waiting(), "{err:?}");
+}
+
+#[test]
+fn signs_in_another_account_with_the_mailed_code() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    ui.remembered = true;
+    let dev = device();
+    let mut say = |_: &str| {};
+    TikTok::new(&mut ui, &dev, &app, &mut say)
+        .start_sign_in(" streamer@example.com ")
+        .unwrap();
+    assert_eq!(
+        (ui.screen, ui.email.as_str()),
+        (Screen::Code, "streamer@example.com")
+    );
+
+    let wrong = TikTok::new(&mut ui, &dev, &app, &mut say).finish_sign_in("111111");
+    assert!(matches!(wrong, Err(Error::Invalid(_))), "{wrong:?}");
+    assert_eq!(ui.screen, Screen::Code, "left for another try");
+
+    let h = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .finish_sign_in("482913")
+        .unwrap();
+    assert_eq!(h.as_str(), "newstreamer");
+    assert!(!ui.avatar_sheet, "the welcome sheet was closed");
+    assert!(ui.accounts.contains(&"momentsdegta6".to_string()));
+}
+
+#[test]
+fn a_code_only_goes_to_a_phone_asking_for_one() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    let dev = device();
+    let mut say = |_: &str| {};
+    let r = TikTok::new(&mut ui, &dev, &app, &mut say).finish_sign_in("482913");
+    assert!(r.is_err());
+    assert_eq!(ui.current, "momentsdegta6");
+    let bad = TikTok::new(&mut ui, &dev, &app, &mut say).start_sign_in("pas une adresse");
+    assert!(matches!(bad, Err(Error::Invalid(_))));
 }
