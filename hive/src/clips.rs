@@ -64,7 +64,8 @@ fn open(home: &Home) -> Result<(Studio, Options)> {
             .context("the [studio] table of the config isn't valid")?,
         None => Settings::default(),
     };
-    let studio = Studio::new(home.studio_dir(), settings.llm()?, settings.transcriber()?);
+    let studio = Studio::new(home.studio_dir(), settings.llm()?, settings.transcriber()?)
+        .with_clip_transcriber(settings.clip_transcriber()?);
     Ok((studio, settings.options()))
 }
 

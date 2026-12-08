@@ -103,6 +103,27 @@ impl Media {
         Ok(out)
     }
 
+    /// The same, of `start` to `end` only (seconds).
+    pub fn audio_part(&self, video: &Path, start: f64, end: f64) -> Result<PathBuf> {
+        let out = self.work_dir()?.join("part.wav");
+        self.run(
+            "ffmpeg",
+            Command::new(&self.ffmpeg)
+                .args(["-hide_banner", "-loglevel", "error", "-y"])
+                .args([
+                    "-ss",
+                    &format!("{start:.3}"),
+                    "-to",
+                    &format!("{end:.3}"),
+                    "-i",
+                ])
+                .arg(video)
+                .args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
+                .arg(&out),
+        )?;
+        Ok(out)
+    }
+
     /// The average brightness (0 to 255) of the frame at `t`.
     pub fn brightness(&self, video: &Path, t: f64) -> Result<f64> {
         let out = self.run(

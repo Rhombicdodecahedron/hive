@@ -36,6 +36,10 @@ pub struct Settings {
     pub api_key_env: Option<String>,
     /// "elevenlabs" (ELEVENLABS_API_KEY) or "whisper" (whisper.cpp).
     pub transcriber: Option<String>,
+    /// The words shown on each clip transcribed again from the clip's own parts only, once the
+    /// moments are picked: "elevenlabs" after a free "whisper" pass costs minutes of audio
+    /// instead of the whole video. None: the first transcript's words.
+    pub clip_transcriber: Option<String>,
     /// ElevenLabs' model (default scribe_v1).
     pub transcriber_model: Option<String>,
     /// whisper.cpp's command (default whisper-cli) and model file.
@@ -102,14 +106,29 @@ impl Settings {
                 None
             }
         });
+        self.make_transcriber(which, "transcriber")
+    }
+
+    /// The transcriber for the clips' own words, when one is set.
+    pub fn clip_transcriber(&self) -> Result<Option<Box<dyn Transcriber>>> {
+        self.make_transcriber(
+            self.clip_transcriber.as_deref().map(str::trim),
+            "clip_transcriber",
+        )
+    }
+
+    fn make_transcriber(
+        &self,
+        which: Option<&str>,
+        key: &str,
+    ) -> Result<Option<Box<dyn Transcriber>>> {
         match which {
             None | Some("") | Some("none") => Ok(None),
             Some("elevenlabs") => {
                 let key = env("ELEVENLABS_API_KEY").ok_or_else(|| {
-                    Error::Setup(
-                        "studio.transcriber is elevenlabs: put the API key in ELEVENLABS_API_KEY"
-                            .into(),
-                    )
+                    Error::Setup(format!(
+                        "studio.{key} is elevenlabs: put the API key in ELEVENLABS_API_KEY"
+                    ))
                 })?;
                 let model = self
                     .transcriber_model
@@ -119,13 +138,15 @@ impl Settings {
             }
             Some("whisper") => {
                 let model = self.whisper_model.clone().ok_or_else(|| {
-                    Error::Setup("studio.transcriber is whisper: set studio.whisper_model to a ggml model file".into())
+                    Error::Setup(format!(
+                        "studio.{key} is whisper: set studio.whisper_model to a ggml model file"
+                    ))
                 })?;
                 let bin = self.whisper_bin.as_deref().unwrap_or("whisper-cli");
                 Ok(Some(Box::new(WhisperCpp::new(bin, model))))
             }
             Some(other) => Err(Error::Setup(format!(
-                "studio.transcriber is \"{other}\": use \"elevenlabs\" or \"whisper\""
+                "studio.{key} is \"{other}\": use \"elevenlabs\" or \"whisper\""
             ))),
         }
     }

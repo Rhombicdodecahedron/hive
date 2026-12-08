@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -98,6 +99,31 @@ fn server(answers: Vec<Value>) -> (String, Arc<Mutex<Vec<Value>>>) {
     (addr, seen)
 }
 
+/// A clip transcriber that counts the parts it is given, each a short piece of audio.
+struct Counting(Arc<AtomicUsize>);
+
+impl hive_studio::Transcriber for Counting {
+    fn words(
+        &self,
+        audio: &std::path::Path,
+        _: &str,
+    ) -> hive_studio::Result<Vec<hive_studio::Word>> {
+        assert!(
+            std::fs::metadata(audio).unwrap().len() < 16_000 * 2 * 30,
+            "a part, not the video"
+        );
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![hive_studio::Word {
+            w: "retranscrit".into(),
+            s: 0.5,
+            e: 0.9,
+        }])
+    }
+    fn name(&self) -> String {
+        "counting".into()
+    }
+}
+
 fn chat(text: &str) -> Value {
     json!({"choices": [{"message": {"content": text}}]})
 }
@@ -126,7 +152,9 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
         Some("k".into()),
         "test-model",
     ));
-    let studio = Studio::new(dir.join("work"), Some(llm), None);
+    let parts = Arc::new(AtomicUsize::new(0));
+    let studio = Studio::new(dir.join("work"), Some(llm), None)
+        .with_clip_transcriber(Some(Box::new(Counting(parts.clone()))));
     let out = dir.join("clips");
     let opts = Options {
         count: 2,
@@ -169,6 +197,11 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
     assert!(captions.contains("## 01-quand-ca-part-en-vrille-dans-gta-6.mp4\nBoum 💥 #gta6 #fail"));
     assert!(out.join("moments.json").is_file());
 
+    assert_eq!(
+        parts.load(Ordering::SeqCst),
+        3,
+        "only the clips' parts are transcribed again: two, then one"
+    );
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 3, "one pick, then one look per bright moment");
     assert_eq!(seen[0]["url"], "/v1/chat/completions");

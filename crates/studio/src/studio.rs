@@ -63,6 +63,8 @@ pub struct Studio {
     pub media: Media,
     llm: Option<Box<dyn Llm>>,
     transcriber: Option<Box<dyn Transcriber>>,
+    /// Transcribes each clip's parts again for the words shown on it.
+    clip_transcriber: Option<Box<dyn Transcriber>>,
     layout: Layout,
 }
 
@@ -77,8 +79,57 @@ impl Studio {
             media: Media::new(work),
             llm,
             transcriber,
+            clip_transcriber: None,
             layout: Layout::default(),
         }
+    }
+
+    /// Once the moments are picked, each clip's parts transcribed again with `t`: a cheap
+    /// first pass to find the moments, a better one only where it shows.
+    pub fn with_clip_transcriber(mut self, t: Option<Box<dyn Transcriber>>) -> Self {
+        self.clip_transcriber = t;
+        self
+    }
+
+    /// `words` with each part of the moment transcribed again by the clip transcriber. Kept as
+    /// they are when there is none, or when it fails (said, not fatal).
+    fn clip_words(
+        &self,
+        video: &Path,
+        words: &[Word],
+        m: &Moment,
+        language: &str,
+        say: &dyn Fn(&str),
+    ) -> Vec<Word> {
+        let Some(t) = &self.clip_transcriber else {
+            return words.to_vec();
+        };
+        let mut out = words.to_vec();
+        for seg in &m.segments {
+            let (a, b) = ((seg.start - 0.4).max(0.0), seg.end + 0.4);
+            let fresh = self.media.audio_part(video, a, b).and_then(|audio| {
+                let w = t.words(&audio, language);
+                let _ = fs::remove_file(&audio);
+                w
+            });
+            match fresh {
+                Ok(fresh) if !fresh.is_empty() => {
+                    out.retain(|w| w.e <= a || w.s >= b);
+                    out.extend(fresh.into_iter().map(|w| Word {
+                        s: w.s + a,
+                        e: w.e + a,
+                        ..w
+                    }));
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    say(&format!("kept the first transcript for this part ({e})"));
+                    return words.to_vec();
+                }
+            }
+        }
+        out.sort_by(|x, y| x.s.total_cmp(&y.s));
+        out
     }
 
     pub fn llm_name(&self) -> Option<String> {
@@ -303,7 +354,8 @@ impl Studio {
             }
             let file = out_dir.join(format!("{:02}-{}.mp4", made.len() + 1, slug(&m.hook)));
             say(&format!("making \"{}\" ({:.0} s)", m.hook, m.length()));
-            let clip = self.make(video, &words, &m, &file)?;
+            let shown = self.clip_words(video, &words, &m, &opts.language, say);
+            let clip = self.make(video, &shown, &m, &file)?;
             write_caption(out_dir, &clip, &Self::title(video))?;
             made.push(clip);
         }
