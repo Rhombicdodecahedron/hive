@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::llm::{Anthropic, ClaudeCode, Llm, OpenAi};
 use crate::studio::Options;
-use crate::transcribe::{ElevenLabs, Transcriber, WhisperCpp};
+use crate::transcribe::{ElevenLabs, Transcriber, WhisperCpp, WhisperServer};
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -42,6 +42,9 @@ pub struct Settings {
     pub clip_transcriber: Option<String>,
     /// ElevenLabs' model (default scribe_v1).
     pub transcriber_model: Option<String>,
+    /// whisper.cpp's `whisper-server` on another computer ("http://saturn:8178"): used instead
+    /// of the command when set, for a GPU this computer doesn't have.
+    pub whisper_url: Option<String>,
     /// whisper.cpp's command (default whisper-cli) and model file.
     pub whisper_bin: Option<String>,
     pub whisper_model: Option<PathBuf>,
@@ -100,7 +103,7 @@ impl Settings {
         let which = self.transcriber.as_deref().map(str::trim).or_else(|| {
             if env("ELEVENLABS_API_KEY").is_some() {
                 Some("elevenlabs")
-            } else if self.whisper_model.is_some() {
+            } else if self.whisper_model.is_some() || self.whisper_url.is_some() {
                 Some("whisper")
             } else {
                 None
@@ -136,6 +139,9 @@ impl Settings {
                     .unwrap_or(ElevenLabs::DEFAULT_MODEL);
                 Ok(Some(Box::new(ElevenLabs::new(key, model))))
             }
+            Some("whisper") if self.whisper_url.is_some() => Ok(Some(Box::new(
+                WhisperServer::new(self.whisper_url.as_deref().unwrap_or_default()),
+            ))),
             Some("whisper") => {
                 let model = self.whisper_model.clone().ok_or_else(|| {
                     Error::Setup(format!(
