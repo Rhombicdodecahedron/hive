@@ -7,12 +7,36 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use hive_studio::moment::parse_segments;
 use hive_studio::{Moment, Options, Settings, Studio, words};
 use serde_json::{Value, json};
 
 use crate::home::Home;
+
+/// What the LLM picks moments with, when a program compares versions (Clipdeck).
+#[derive(Args, Default)]
+pub struct Rules {
+    /// A file with the rules to pick moments with, in place of the built-in ones.
+    #[arg(long, value_name = "FILE")]
+    rules_file: Option<PathBuf>,
+    /// The account's own rules on top (hashtags, tone), in place of `studio.guidelines`.
+    #[arg(long)]
+    guidelines: Option<String>,
+}
+
+impl Rules {
+    fn apply(&self, opts: &mut Options) -> Result<()> {
+        if let Some(f) = &self.rules_file {
+            opts.rules = std::fs::read_to_string(f)
+                .with_context(|| format!("couldn't read the rules in {}", f.display()))?;
+        }
+        if let Some(g) = &self.guidelines {
+            opts.guidelines = g.clone();
+        }
+        Ok(())
+    }
+}
 
 #[derive(Subcommand)]
 pub enum ClipsAction {
@@ -37,6 +61,18 @@ pub enum ClipsAction {
         /// The end card's line (default "Rejoins-nous sur Twitch").
         #[arg(long)]
         follow: Option<String>,
+        #[command(flatten)]
+        rules: Rules,
+    },
+    /// Only ask the LLM: the moments it would cut, as one line of JSON, nothing made. To try
+    /// other rules on a video already transcribed.
+    Pick {
+        video: PathBuf,
+        /// How many (default from the config, or 6); 0: as many as the LLM finds worth it.
+        #[arg(long)]
+        count: Option<usize>,
+        #[command(flatten)]
+        rules: Rules,
     },
     /// The video's transcript, one timed line per line (transcribed first if needed).
     Transcript { video: PathBuf },
@@ -154,7 +190,9 @@ pub fn run(action: ClipsAction) -> Result<()> {
             stream,
             webcam,
             follow,
+            rules,
         } => {
+            rules.apply(&mut opts)?;
             let studio = studio.with_stream(stream_of(
                 stream.as_deref(),
                 webcam.as_deref(),
@@ -176,6 +214,27 @@ pub fn run(action: ClipsAction) -> Result<()> {
                     m.moment.hook
                 );
             }
+        }
+        ClipsAction::Pick {
+            video,
+            count,
+            rules,
+        } => {
+            rules.apply(&mut opts)?;
+            if let Some(c) = count {
+                opts.count = c;
+            }
+            let video = video_path(&video)?;
+            let words = studio.words(&video, &opts.language, &say)?;
+            let moments = studio.moments(&video, &words, &opts, &say)?;
+            let list: Vec<Value> = moments
+                .iter()
+                .map(|m| {
+                    json!({"hook": m.hook, "caption": m.caption, "kind": m.kind, "why": m.why,
+                           "score": m.score, "seconds": m.length(), "segments": m.segments_text()})
+                })
+                .collect();
+            println!("{}", json!({ "moments": list }));
         }
         ClipsAction::Transcript { video } => {
             let video = video_path(&video)?;

@@ -27,6 +27,8 @@ pub struct Options {
     pub max: f64,
     pub language: String,
     pub guidelines: String,
+    /// The rules the LLM picks moments with, in place of [`prompt::RULES`]; empty: those.
+    pub rules: String,
     pub review: bool,
 }
 
@@ -38,6 +40,7 @@ impl Default for Options {
             max: 40.0,
             language: "fr".into(),
             guidelines: String::new(),
+            rules: String::new(),
             review: true,
         }
     }
@@ -210,7 +213,7 @@ impl Studio {
         })?;
         let duration = self.media.duration(video)?;
         let title = Self::title(video);
-        let system = prompt::pick_system(&opts.guidelines);
+        let system = prompt::pick_system(&opts.rules, &opts.guidelines);
         let mut transcript = words::transcript(words);
         if let Some(msgs) = chat::load(video) {
             let b = chat::bursts(&msgs);

@@ -225,11 +225,14 @@ chat replay) shows the LLM where the viewers reacted.
 What the LLM looks for is written in [`prompt.rs`](crates/studio/src/prompt.rs): something
 that visibly happens and pays off inside the clip, a comparison players recognise, a
 secret only when it's found. Moments too dark to see are left out before any LLM sees
-them.
+them. `--rules-file rules.md` picks with other rules instead, and `--guidelines "…"` replaces
+the account's own: what a program comparing versions of the rules (Clipdeck) hands over, and
+`hive clips pick` tries them on a video without cutting anything.
 
 | Command | What it does |
 | --- | --- |
 | `hive clips auto <video>` | All of it: transcript, moments, frame check, clips |
+| `hive clips pick <video>` | Only the moments the LLM would cut, as one line of JSON |
 | `hive clips transcript <video>` | The timed transcript, transcribed first if needed |
 | `hive clips frames <video> 12:03-12:30` | Frames across those parts, as one picture |
 | `hive clips make <video> 12:03-12:30,13:10-13:20 --hook "…" -o clip.mp4` | Cut one clip by hand |

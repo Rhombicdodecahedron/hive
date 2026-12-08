@@ -1,5 +1,6 @@
 //! What the LLM is asked. The rules come from what makes a short clip get watched to the end;
 //! `guidelines` in the config adds the account's own (its hashtags, its tone, what worked).
+//! Another program (Clipdeck) may hand its own rules instead, to compare versions.
 
 use crate::moment::Moment;
 
@@ -37,12 +38,18 @@ video's language, in the words of the audience: \"When you…\", \"X players whe
 - The caption is the post's description: one or two sentences in the video's language, an \
 emoji at most two, then 3 to 5 hashtags.";
 
-pub fn pick_system(guidelines: &str) -> String {
+/// `rules` empty: [`RULES`].
+pub fn pick_system(rules: &str, guidelines: &str) -> String {
+    let rules = if rules.trim().is_empty() {
+        RULES
+    } else {
+        rules.trim()
+    };
     if guidelines.trim().is_empty() {
-        RULES.to_owned()
+        rules.to_owned()
     } else {
         format!(
-            "{RULES}\n\nThis account's own rules:\n{}",
+            "{rules}\n\nThis account's own rules:\n{}",
             guidelines.trim()
         )
     }
@@ -101,7 +108,18 @@ pub fn review_user(m: &Moment) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::pick_user;
+    use super::{RULES, pick_system, pick_user};
+
+    #[test]
+    fn other_rules_replace_the_built_in_ones_and_guidelines_follow() {
+        assert_eq!(pick_system("", ""), RULES);
+        let own = pick_system("Only fails.", "#gta6");
+        assert!(
+            own.starts_with("Only fails.") && own.ends_with("#gta6"),
+            "{own}"
+        );
+        assert!(!own.contains("What works"));
+    }
 
     #[test]
     fn the_llm_is_told_how_many_or_left_to_judge() {

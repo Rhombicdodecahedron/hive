@@ -166,6 +166,7 @@ impl Settings {
             max: self.max_seconds.unwrap_or(d.max),
             language: self.language.clone().unwrap_or(d.language),
             guidelines: self.guidelines.clone().unwrap_or_default(),
+            rules: d.rules,
             review: self.review.unwrap_or(d.review),
         }
     }
