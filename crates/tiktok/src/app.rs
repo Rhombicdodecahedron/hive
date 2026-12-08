@@ -33,6 +33,19 @@ pub struct SignIn {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct OwnPosts {
+    pub tile_views: String,
+    pub own_marker: String,
+    pub views_icon: String,
+    pub shares_icon: String,
+    pub likes_prefix: String,
+    pub comments_prefix: String,
+    pub favorites_desc: String,
+    pub caption_id: String,
+    pub cut: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct Obstacles {
     pub dismiss: Vec<String>,
 }
@@ -82,6 +95,7 @@ pub struct Timeouts {
     pub sound: f64,
     pub posted: f64,
     pub code: f64,
+    pub video: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -98,6 +112,7 @@ pub struct App {
     pub package: String,
     pub profile: Profile,
     pub sign_in: SignIn,
+    pub own_posts: OwnPosts,
     pub picker: Picker,
     pub editor: Editor,
     pub post_screen: PostScreen,

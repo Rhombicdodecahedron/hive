@@ -27,6 +27,7 @@ enum Screen {
     PhoneTab,
     EmailTab,
     Code,
+    Player,
 }
 
 struct FakeTikTok {
@@ -60,6 +61,9 @@ struct FakeTikTok {
     mailed: (String, String),
     /// "Your avatar, your style" over a new account's profile.
     avatar_sheet: bool,
+    /// The account's videos, newest first: caption and views; which one the player shows.
+    videos: Vec<(String, u64)>,
+    playing: usize,
 }
 
 impl FakeTikTok {
@@ -86,6 +90,8 @@ impl FakeTikTok {
             email: String::new(),
             mailed: ("482913".into(), "newstreamer".into()),
             avatar_sheet: false,
+            videos: vec![],
+            playing: 0,
         }
     }
 
@@ -164,6 +170,10 @@ impl Ui for FakeTikTok {
             EditProfile if s.contains("android.widget.TextView") => {
                 ids(&["name_row", "name_val", "username_row", "username_val"])
             }
+            Home if s.contains("tv_play_count") => (0..self.videos.len())
+                .map(|i| ElementId(format!("tile:{i}")))
+                .collect(),
+            Player if s.contains("tv_insights_more_data") => ids(&["insights"]),
             Home if s.contains("textStartsWith(\"@\")") => ids(&["label"]),
             Home if s.contains("clickable(true)") && s.contains("Button") => ids(&["name_btn"]),
             Home if s.contains("description(\"Create\")") => ids(&["create"]),
@@ -273,6 +283,8 @@ impl Ui for FakeTikTok {
                 height: 40,
             },
             c if c.starts_with("cell:") => Self::cell(c[5..].parse().unwrap()),
+            // the grid, newest first, under the profile's header
+            c if c.starts_with("tile:") => Self::cell(c[5..].parse::<usize>().unwrap() + 3),
             c if c.starts_with("circle:") => Self::circle(c[7..].parse().unwrap()),
             _ => Rect {
                 x: 0,
@@ -287,6 +299,10 @@ impl Ui for FakeTikTok {
         use Screen::*;
         match el.0.as_str() {
             "name_btn" => self.screen = Switcher,
+            c if c.starts_with("tile:") => {
+                self.playing = c[5..].parse().unwrap();
+                self.screen = Player;
+            }
             "add_account" => self.screen = if self.remembered { WelcomeBack } else { LogIn },
             "another" => self.screen = LogIn,
             "phone_email" => self.screen = PhoneTab,
@@ -355,7 +371,10 @@ impl Ui for FakeTikTok {
     fn drag(&mut self, _: (i32, i32), _: (i32, i32), _: u32) -> Result<()> {
         Ok(())
     }
-    fn swipe(&mut self, _: Rect, _: Direction) -> Result<()> {
+    fn swipe(&mut self, _: Rect, d: Direction) -> Result<()> {
+        if self.screen == Screen::Player && d == Direction::Up {
+            self.playing = (self.playing + 1).min(self.videos.len().saturating_sub(1));
+        }
         Ok(())
     }
     fn key(&mut self, code: u32) -> Result<()> {
@@ -366,7 +385,10 @@ impl Ui for FakeTikTok {
                 self.sheet = false;
             } else if self.suggestions {
                 self.suggestions = false;
-            } else if matches!(self.screen, Screen::EditProfile | Screen::Switcher) {
+            } else if matches!(
+                self.screen,
+                Screen::EditProfile | Screen::Switcher | Screen::Player
+            ) {
                 self.screen = Screen::Home;
             }
         }
@@ -376,7 +398,26 @@ impl Ui for FakeTikTok {
         Ok((1080, 2400))
     }
     fn source(&mut self) -> Result<String> {
-        Ok("<hierarchy/>".into())
+        if self.screen != Screen::Player {
+            return Ok("<hierarchy/>".into());
+        }
+        // the bar and buttons as TikTok draws them on a 1080x2400 screen
+        let (caption, views) = &self.videos[self.playing];
+        let likes = views / 20;
+        Ok(format!(
+            r#"<hierarchy>
+<android.widget.Button text="" content-desc="Like video. {likes} likes" resource-id="com.zhiliaoapp.musically:id/gfl" bounds="[888,1068][1080,1248]"/>
+<android.widget.Button text="" content-desc="Read or add comments. Add 1st comments" resource-id="com.zhiliaoapp.musically:id/ex0" bounds="[840,1248][1080,1428]"/>
+<android.widget.Button text="" content-desc="Add or remove this video from Favorites." resource-id="" bounds="[888,1428][1080,1608]"/>
+<android.widget.TextView text="3" content-desc="" resource-id="com.zhiliaoapp.musically:id/id4" bounds="[888,1562][1080,1588]"/>
+<X.08le text="{caption}" content-desc="" resource-id="com.zhiliaoapp.musically:id/desc" bounds="[36,1815][840,1923]"/>
+<android.widget.ImageView text="" content-desc="Play" resource-id="" bounds="[36,2158][84,2206]"/>
+<android.widget.TextView text="{views}" content-desc="" resource-id="com.zhiliaoapp.musically:id/liq" bounds="[99,2154][186,2211]"/>
+<android.widget.ImageView text="" content-desc="Share" resource-id="" bounds="[198,2158][246,2206]"/>
+<android.widget.TextView text="0" content-desc="" resource-id="com.zhiliaoapp.musically:id/lit" bounds="[261,2154][290,2211]"/>
+<android.widget.TextView text="More insights" content-desc="" resource-id="com.zhiliaoapp.musically:id/tv_insights_more_data" bounds="[710,2152][1044,2212]"/>
+</hierarchy>"#
+        ))
     }
     fn is_alive(&mut self) -> bool {
         true
@@ -416,8 +457,8 @@ fn quick_app() -> App {
     app.pauses.pick_max = 0;
     let t = &mut app.timeouts;
     (
-        t.launch, t.switch, t.gallery, t.editor, t.field, t.sound, t.posted, t.code,
-    ) = (0.5, 0.5, 0.5, 0.5, 0.3, 0.3, 0.5, 0.5);
+        t.launch, t.switch, t.gallery, t.editor, t.field, t.sound, t.posted, t.code, t.video,
+    ) = (0.5, 0.5, 0.5, 0.5, 0.3, 0.3, 0.5, 0.5, 0.4);
     app
 }
 
@@ -695,4 +736,52 @@ fn a_code_only_goes_to_a_phone_asking_for_one() {
     assert_eq!(ui.current, "momentsdegta6");
     let bad = TikTok::new(&mut ui, &dev, &app, &mut say).start_sign_in("pas une adresse");
     assert!(matches!(bad, Err(Error::Invalid(_))));
+}
+
+#[test]
+fn reads_the_accounts_own_videos_newest_first() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "momentsdegta6"]);
+    ui.videos = vec![
+        (
+            "La mini-map de GTA 6 est en 3D 🗺️ Tu peux aussi repasser en …\u{2060}more".into(),
+            684,
+        ),
+        ("Les avions #gta6".into(), 1494),
+        ("Un trailer &amp; plus".into(), 12_000),
+    ];
+    let dev = device();
+    let mut say = |_: &str| {};
+    let h = Handle::new("momentsdegta6").unwrap();
+    let posts = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .read_own_posts(&h, 10)
+        .unwrap();
+    assert_eq!(ui.current, "momentsdegta6", "read on the right account");
+    assert_eq!(posts.len(), 3, "{posts:?}");
+    assert_eq!(
+        (
+            posts[0].caption.as_str(),
+            posts[0].cut,
+            posts[0].views,
+            posts[0].likes
+        ),
+        (
+            "La mini-map de GTA 6 est en 3D 🗺️ Tu peux aussi repasser en",
+            true,
+            684,
+            34
+        )
+    );
+    assert_eq!((posts[0].saves, posts[0].comments), (3, 0));
+    assert_eq!(
+        (posts[1].caption.as_str(), posts[1].cut),
+        ("Les avions #gta6", false)
+    );
+    assert_eq!(posts[2].caption, "Un trailer & plus");
+    assert_eq!(ui.screen, Screen::Home, "back on the profile");
+
+    let two = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .read_own_posts(&h, 2)
+        .unwrap();
+    assert_eq!(two.len(), 2);
 }

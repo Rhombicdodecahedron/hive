@@ -13,7 +13,7 @@ use hive_core::{
     Cancel, Device, Error, Handle, Media, Phone, PhoneMemory, PhoneNotes, Post, PostReport, Serial,
     choose_phones,
 };
-use hive_tiktok::{App, TikTok};
+use hive_tiktok::{App, OwnPost, TikTok};
 use hive_uia2::{Session, ensure_installed};
 use jiff::Zoned;
 use serde::Serialize;
@@ -378,6 +378,50 @@ impl Hive {
             }
             // still on the code screen for another try
             Err(_) => rest_here(&dev, &restore),
+        }
+        result
+    }
+
+    /// The account's latest videos and their counts, read on a phone that holds it.
+    pub fn read_posts(
+        &self,
+        account: &Handle,
+        only: Option<&Serial>,
+        max: usize,
+        say: &mut dyn FnMut(&str),
+    ) -> Result<Vec<OwnPost>, Error> {
+        let config = self.config().map_err(|e| Error::Invalid(e.to_string()))?;
+        let mut phones = self.adb.phones()?;
+        if let Some(only) = only {
+            phones.retain(|p| &p.serial == only);
+        }
+        let busy: Vec<Serial> = phones
+            .iter()
+            .filter(|p| PhoneLock::busy(&self.home, &p.serial))
+            .map(|p| p.serial.clone())
+            .collect();
+        let bound = config.accounts.get(account).and_then(|a| a.phone.as_ref());
+        let choice = choose_phones(account, &phones, bound.or(only), &self.memory(), &busy);
+        let Some(serial) = choice.phones.into_iter().next() else {
+            return Err(Error::NoPhone {
+                handle: account.clone(),
+                why: choice.skipped.join("; "),
+            });
+        };
+        let _lock = PhoneLock::take(&self.home, &serial).ok_or_else(|| Error::PhoneBlocked {
+            serial: serial.clone(),
+            why: "busy posting".into(),
+        })?;
+        let dev = self.device(&serial);
+        let restore = open_up(&dev)?;
+        let result = (|| {
+            ensure_installed(&dev, &self.home.apks_dir())?;
+            let mut session = Session::start(dev.clone())?;
+            TikTok::new(&mut session, &dev, &self.app, say).read_own_posts(account, max)
+        })();
+        rest(&dev, &restore);
+        if result.is_ok() {
+            self.remember(|m| m.has(&serial, account, &now()));
         }
         result
     }

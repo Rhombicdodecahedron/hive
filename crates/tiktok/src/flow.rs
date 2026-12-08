@@ -7,7 +7,8 @@ use hive_core::{
 };
 use rand::Rng;
 
-use crate::app::App;
+use crate::app::{App, OwnPosts};
+use crate::screen::{self, Node};
 
 /// The picker's box and its selection circles, each with its text.
 type Circles = (Rect, Vec<(Rect, String)>);
@@ -48,6 +49,83 @@ fn fills(grid: Rect, boxes: &[Rect]) -> bool {
         .map(Rect::bottom)
         .max()
         .is_some_and(|b| b >= grid.bottom())
+}
+
+/// What one of the account's own videos shows under it and beside it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct OwnPost {
+    /// The caption as shown; `cut` when TikTok cut it ("…more"): then it is its start only.
+    pub caption: String,
+    pub cut: bool,
+    pub views: u64,
+    pub likes: u64,
+    pub comments: u64,
+    pub shares: u64,
+    pub saves: u64,
+}
+
+/// The count TikTok shows just right of the bar's `icon`.
+fn count_right_of(nodes: &[Node], icon: &str) -> Option<u64> {
+    let i = nodes.iter().rev().find(|n| n.desc == icon)?;
+    let middle = i.rect.y + i.rect.height / 2;
+    nodes
+        .iter()
+        .filter(|n| n.rect.x >= i.rect.right() && n.rect.y <= middle && middle <= n.rect.bottom())
+        .min_by_key(|n| n.rect.x)
+        .and_then(|n| screen::count(&n.text))
+}
+
+/// The first number in a content-desc after its words ("Like video. 23 likes" → 23).
+fn count_in_desc(nodes: &[Node], prefix: &str) -> Option<u64> {
+    let n = nodes.iter().find(|n| n.desc.starts_with(prefix))?;
+    Some(
+        n.desc[prefix.len()..]
+            .split_whitespace()
+            .next()
+            .and_then(screen::count)
+            .unwrap_or(0),
+    )
+}
+
+/// One's own video in the player, read off the screen's XML.
+fn read_player(nodes: &[Node], o: &OwnPosts) -> Option<OwnPost> {
+    let views = count_right_of(nodes, &o.views_icon)?;
+    let raw = nodes
+        .iter()
+        .find(|n| n.id.ends_with(&o.caption_id))
+        .map(|n| n.text.trim().to_owned())
+        .unwrap_or_default();
+    // "…⁠more": an ellipsis, often a word joiner, then the word
+    let without = raw.strip_suffix(o.cut.as_str()).map(|r| {
+        r.trim_end_matches(['\u{2060}', '\u{200b}', ' '])
+            .trim_end_matches(['…', '.'])
+            .trim_end()
+            .to_owned()
+    });
+    let saves = nodes
+        .iter()
+        .find(|n| n.desc == o.favorites_desc)
+        .and_then(|f| {
+            nodes
+                .iter()
+                .filter(|n| {
+                    n.rect.x >= f.rect.x
+                        && n.rect.right() <= f.rect.right()
+                        && n.rect.y >= f.rect.y
+                        && n.rect.bottom() <= f.rect.bottom()
+                })
+                .find_map(|n| screen::count(&n.text))
+        })
+        .unwrap_or(0);
+    Some(OwnPost {
+        cut: without.is_some(),
+        caption: without.unwrap_or(raw),
+        views,
+        likes: count_in_desc(nodes, &o.likes_prefix).unwrap_or(0),
+        comments: count_in_desc(nodes, &o.comments_prefix).unwrap_or(0),
+        shares: count_right_of(nodes, &o.shares_icon).unwrap_or(0),
+        saves,
+    })
 }
 
 const PICK_FIX: &str = "pick the files yourself in TikTok's picker (the newest ones), in order";
@@ -539,6 +617,73 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             }
         }
         Ok(())
+    }
+
+    // --- one's own videos ------------------------------------------------------------------
+
+    /// The account's latest videos (at most `max`, newest first) with what TikTok shows of
+    /// them: its own grid's first video opened, then a swipe up for each next one.
+    pub fn read_own_posts(&mut self, handle: &Handle, max: usize) -> Result<Vec<OwnPost>> {
+        let t = self.app.timeouts.clone();
+        let o = self.app.own_posts.clone();
+        self.launch()?;
+        self.switch_to(handle)?;
+        self.find1(&o.tile_views, t.launch)?;
+        let mut tiles = Vec::new();
+        for e in self.ui.find_all(&sel(&o.tile_views), None)? {
+            let r = self.ui.rect(&e)?;
+            tiles.push((e, r));
+        }
+        let Some((first, _)) = in_order(tiles).into_iter().next() else {
+            (self.say)(&format!("@{handle} has no posted video"));
+            return Ok(vec![]);
+        };
+        self.tap(&first)?;
+        if self.find1(&o.own_marker, t.video)?.is_none() {
+            return Err(Error::App(
+                "the video didn't open from the profile: look at the phone".into(),
+            ));
+        }
+        let (w, h) = self.ui.screen_size()?;
+        let mut posts: Vec<OwnPost> = Vec::new();
+        loop {
+            // after a swipe, wait for the next video: the same one means the last was reached
+            let deadline = Instant::now() + App::secs(t.video);
+            let next = loop {
+                self.cancel.check()?;
+                let nodes = screen::nodes(&self.ui.source()?);
+                let p = read_player(&nodes, &o);
+                if p.is_some() && p.as_ref() != posts.last() {
+                    break p;
+                }
+                if Instant::now() >= deadline {
+                    break None;
+                }
+                thread::sleep(POLL);
+            };
+            let Some(p) = next else { break };
+            (self.say)(&format!(
+                "{} views: {}",
+                p.views,
+                p.caption.chars().take(40).collect::<String>()
+            ));
+            posts.push(p);
+            if posts.len() >= max {
+                break;
+            }
+            self.pause();
+            self.ui.swipe(
+                Rect {
+                    x: w / 10,
+                    y: h / 4,
+                    width: w * 8 / 10,
+                    height: h / 2,
+                },
+                Direction::Up,
+            )?;
+        }
+        self.back()?;
+        Ok(posts)
     }
 
     // --- the picker ---------------------------------------------------------------------------

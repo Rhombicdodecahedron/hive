@@ -803,6 +803,25 @@ fn route(state: &Shared, method: &Method, parts: &[&str], body: &str) -> Result<
                 _ => (404, json!({"error": "unknown phone action"})),
             }
         }
+        (Method::Post, ["api", "accounts", account, "read"]) => {
+            let account = Handle::new(account)?;
+            let v: Value = serde_json::from_str(if body.trim().is_empty() { "{}" } else { body })
+                .context("the body isn't JSON")?;
+            let max = v["max"].as_u64().unwrap_or(30).clamp(1, 100) as usize;
+            let only = v["phone"].as_str().map(Serial::new).transpose()?;
+            let id = state.start_job(
+                "read",
+                format!("read @{account}'s videos"),
+                None,
+                move |st, cancel, say| {
+                    cancel.check()?;
+                    let posts = st.hive.read_posts(&account, only.as_ref(), max, say)?;
+                    say(&format!("{} videos read", posts.len()));
+                    Ok(json!({"account": account, "posts": posts}))
+                },
+            );
+            (202, json!({"job": id}))
+        }
         (Method::Post, ["api", "posts"]) => {
             let req = parse()?;
             let post = req.post()?;

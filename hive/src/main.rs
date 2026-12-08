@@ -103,6 +103,16 @@ enum Command {
         #[arg(long)]
         phone: Option<Serial>,
     },
+    /// An account's latest videos with their views, likes, comments, shares and saves, read on
+    /// the phone (as JSON).
+    Read {
+        account: Handle,
+        /// How many of the latest videos.
+        #[arg(long, default_value_t = 30)]
+        max: usize,
+        #[arg(long)]
+        phone: Option<Serial>,
+    },
     /// A picture of the phone's screen, or its UI elements as XML (to fix a selector).
     Screen {
         #[arg(long)]
@@ -356,6 +366,16 @@ fn run(cli: Cli) -> Result<()> {
                     }
                 }
             }
+        }
+        Command::Read {
+            account,
+            max,
+            phone,
+        } => {
+            let hive = Hive::open()?;
+            let mut say = |s: &str| eprintln!("{s}");
+            let posts = hive.read_posts(&account, phone.as_ref(), max, &mut say)?;
+            println!("{}", serde_json::to_string_pretty(&posts)?);
         }
         Command::SignIn { email, phone } => {
             let hive = Hive::open()?;

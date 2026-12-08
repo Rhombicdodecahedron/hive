@@ -70,6 +70,9 @@ hive phones
 hive check          # opens TikTok and reads the account it's on
 ```
 
+`hive read @yourpage` reads the account's latest videos on the phone, as a person would
+scroll them: views, likes, comments, shares and saves of each, with the start of its caption.
+
 To add an account to a phone from the computer, `hive sign-in you@example.com`: Hive goes
 through TikTok's "Add account" with that address, TikTok mails a code, you type it in the
 terminal.
@@ -143,6 +146,7 @@ the planned posts and what each post did, and a JSON API for your own tools:
 | `POST /api/phones/{serial}/check` | Read the account TikTok is on |
 | `GET /api/phones/{serial}/screen.png` | The phone's screen |
 | `GET /api/phones/{serial}/screen.xml` | The screen's elements as XML |
+| `POST /api/accounts/{account}/read` | `{"max": 30}`: read the account's latest videos on a phone → a job whose result has their `posts` |
 | `POST /api/phones/{serial}/sign-in` | Add an account: `{"email"}`, up to TikTok asking for the code it mailed → a job |
 | `POST /api/phones/{serial}/sign-in-code` | `{"code"}` → a job whose result is the `account` now signed in |
 | `POST /api/phones/{serial}/tap`, `swipe`, `key`, `text` | A hand on the phone: `{"x", "y"}`, `{"x1", "y1", "x2", "y2", "ms"}`, `{"key": "back"}` (or `home`, `enter`, `erase`), `{"text"}`; refused while a post runs on it |

@@ -48,6 +48,26 @@ welcome_sheets = [
   'new UiSelector().text("Your avatar, your style")',
 ]
 
+[own_posts]
+# A posted video in the profile's grid shows its views (drafts and videos TikTok won't
+# recommend show none); a tap on it opens the video.
+tile_views = 'new UiSelector().resourceIdMatches(".*:id/tv_play_count")'
+# Only one's own videos have "More insights" in the bar under them.
+own_marker = 'new UiSelector().resourceIdMatches(".*:id/tv_insights_more_data")'
+# The rest is read off the player's XML in one go. The bar under one's own video: an icon
+# (content-desc), its count just right of it.
+views_icon = "Play"
+shares_icon = "Share"
+# The right-hand buttons say their counts in their content-desc: "Like video. 23 likes",
+# "Read or add comments. 800 comments" ("Add 1st comments" when there are none).
+likes_prefix = "Like video."
+comments_prefix = "Read or add comments."
+# Saves: the number inside this button.
+favorites_desc = "Add or remove this video from Favorites."
+# The caption, cut with "…more" when long.
+caption_id = ":id/desc"
+cut = "more"
+
 [picker]
 create = 'new UiSelector().description("Create")'
 # The gallery thumbnail beside the camera's shutter.
@@ -115,6 +135,7 @@ field = 5.0       # a box or button on a screen already open
 sound = 10.0      # the sounds sheet opens, a search finds something
 posted = 120.0    # the post screen goes away once Post is tapped
 code = 30.0       # TikTok mails a code and asks for it, or takes the code it was given
+video = 10.0      # a video opens from the profile, the next one shows after a swipe
 
 [pauses]  # milliseconds between two steps, picked at random: a person isn't a metronome
 min = 500
