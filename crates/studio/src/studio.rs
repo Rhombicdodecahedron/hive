@@ -336,6 +336,40 @@ impl Studio {
         Ok(Verdict { keep, reason, dark })
     }
 
+    /// Where the cameras on the players are (a stream's webcam, two creators' face cams), as
+    /// boxes of the video: the LLM looks at four frames across it. Kept in `<video>.cams.json`,
+    /// asked once per video. Empty: none, or no LLM to ask.
+    pub fn find_cams(&self, video: &Path, say: &dyn Fn(&str)) -> Result<Vec<[f64; 4]>> {
+        let kept = video.with_extension("cams.json");
+        if let Ok(text) = fs::read_to_string(&kept) {
+            return Ok(parse_cams(&text));
+        }
+        let Some(llm) = self.llm.as_ref() else {
+            say("no LLM to look for cameras: the clips are made without them");
+            return Ok(Vec::new());
+        };
+        say(&format!("asking {} where the cameras are", llm.name()));
+        let duration = self.media.duration(video)?;
+        let mut parts = Vec::new();
+        for (i, at) in [0.15, 0.4, 0.65, 0.9].iter().enumerate() {
+            let out = self.media.work_file(&format!("cams{i}.png"))?;
+            self.media.frame(video, duration * at, &out)?;
+            parts.push(Part::Png(fs::read(&out).map_err(|e| Error::read(&out, e))?));
+        }
+        parts.push(Part::Text(
+            "Four frames of the same video, in order. Where are the camera overlays?".into(),
+        ));
+        let cams = parse_cams(&llm.ask(prompt::CAMS_SYSTEM, &parts)?);
+        let text = serde_json::json!({ "cams": cams }).to_string();
+        fs::write(&kept, text).map_err(|e| Error::write(&kept, e))?;
+        say(&match cams.len() {
+            0 => "no camera on the players: the usual look".to_owned(),
+            1 => "1 camera: it goes on top".to_owned(),
+            n => format!("{n} cameras: side by side on top"),
+        });
+        Ok(cams)
+    }
+
     /// Cut the clip.
     pub fn make(&self, video: &Path, words: &[Word], m: &Moment, out: &Path) -> Result<Made> {
         let segments = words::tighten(&m.segments, words, 0.15);
@@ -402,6 +436,30 @@ impl Studio {
         fs::write(&manifest, text).map_err(|e| Error::write(&manifest, e))?;
         Ok(made)
     }
+}
+
+/// The boxes in the LLM's answer that make sense as cameras; anything else is dropped rather
+/// than guessed.
+pub fn parse_cams(answer: &str) -> Vec<[f64; 4]> {
+    let (Some(a), Some(b)) = (answer.find('{'), answer.rfind('}')) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&answer[a..=b.max(a)]) else {
+        return Vec::new();
+    };
+    let mut out: Vec<[f64; 4]> = v["cams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|b| {
+            let n: Vec<f64> = b.as_array()?.iter().filter_map(|x| x.as_f64()).collect();
+            let [x, y, w, h] = n[..] else { return None };
+            crate::render::check_box([x, y, w, h]).ok()
+        })
+        .take(crate::render::MOST_CAMS)
+        .collect();
+    out.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    out
 }
 
 /// Where in the source a time of the clip falls (parts back to back).
@@ -508,6 +566,16 @@ pub fn write_caption(dir: &Path, clip: &Made, title: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cameras_are_read_from_the_answer_and_nonsense_is_dropped() {
+        let got = parse_cams(
+            "Here: {\"cams\": [[0.75, 0.7, 0.22, 0.28], [0.02, 0.7, 0.22, 0.28], [0.9, 0.9, 0.5, 0.5]]}",
+        );
+        assert_eq!(got, vec![[0.02, 0.7, 0.22, 0.28], [0.75, 0.7, 0.22, 0.28]]);
+        assert!(parse_cams("{\"cams\": []}").is_empty());
+        assert!(parse_cams("no idea").is_empty());
+    }
 
     fn moment(segs: &[(f64, f64)]) -> Moment {
         Moment {

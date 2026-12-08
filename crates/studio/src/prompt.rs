@@ -86,6 +86,17 @@ pub fn pick_user(
     )
 }
 
+/// Where the cameras on the players are, if any: what puts their faces on top of the clip.
+pub const CAMS_SYSTEM: &str = "\
+You look at frames taken across a video (a game, a stream, a duel between creators). Find \
+the camera overlays: rectangles laid over the picture that show a real person filmed by a \
+camera (a streamer's or a player's face cam). Not the game's characters, not avatars, not \
+pictures or thumbnails inside the game, not a video that fills the whole frame. Give only \
+boxes that sit in the same place in most of the frames, tight around the camera's picture, \
+at most 3. Answer with JSON only: {\"cams\": [[x, y, w, h]]}, each a fraction (0 to 1) of \
+the frame's width and height, x and y its top-left corner; {\"cams\": []} when there is \
+none.";
+
 pub const REVIEW_SYSTEM: &str = "\
 You check a clip before it is made, from frames taken across it (left to right, top to \
 bottom, time in the corner). Reject it when the frames are mostly too dark to see, when a \

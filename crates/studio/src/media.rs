@@ -197,6 +197,24 @@ impl Media {
         Ok(())
     }
 
+    /// One frame at `t`, 960 px wide, its shape kept: boxes read on it are boxes in the video.
+    pub fn frame(&self, video: &Path, t: f64, out: &Path) -> Result<()> {
+        let mut cmd = Command::new(&self.ffmpeg);
+        cmd.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-ss",
+            &format!("{t:.2}"),
+            "-i",
+        ])
+        .arg(video)
+        .args(["-frames:v", "1", "-vf", "scale=960:-2"])
+        .arg(out);
+        self.run("ffmpeg", &mut cmd).map(|_| ())
+    }
+
     /// Cut, stack and caption the parts into a 1080×1920 clip.
     pub fn render(
         &self,
@@ -227,11 +245,15 @@ impl Media {
                 .map_err(|e| Error::write(&ass, e))?;
             Some(ass.as_path())
         };
-        let stream_files = match &layout.stream {
-            Some(st) => {
+        let stream_files = match layout
+            .stream
+            .as_ref()
+            .and_then(|st| st.channel.as_ref().map(|c| (st, c)))
+        {
+            Some((st, channel)) => {
                 let address = work.join("address.txt");
                 let follow = work.join("follow.txt");
-                fs::write(&address, format!("twitch.tv/{}", st.channel))
+                fs::write(&address, format!("twitch.tv/{channel}"))
                     .map_err(|e| Error::write(&address, e))?;
                 fs::write(&follow, &st.follow).map_err(|e| Error::write(&follow, e))?;
                 Some((address, follow))

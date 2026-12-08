@@ -219,7 +219,10 @@ whisper.cpp's `whisper-server` on another computer, one with a GPU, instead of r
 A stream's clips (`--stream skeesox --webcam 0.7,0,0.3,0.3`) put the streamer's webcam on
 top, cut from where it sits in the video, the game under it, the channel's address sliding in
 for the first seconds and a two-second card to follow it at the end; never a face or a
-picture in that banner. A `<name>.chat.json` beside the video (`[{"t", "user", "text"}]`, the
+picture in that banner. `--cams auto` has the LLM find the cameras on the players itself (a
+duel between two creators gets both faces side by side on top, a video without any keeps the
+usual look), kept in `<name>.cams.json`; boxes by hand go `--cams "0.02,0.7,0.2,0.25;0.78,0.7,0.2,0.25"`.
+Without `--stream`, nothing is added at the start or the end. A `<name>.chat.json` beside the video (`[{"t", "user", "text"}]`, the
 chat replay) shows the LLM where the viewers reacted.
 
 What the LLM looks for is written in [`prompt.rs`](crates/studio/src/prompt.rs): something

@@ -307,3 +307,48 @@ fn a_streams_clip_has_its_webcam_on_top_and_ends_on_the_channel() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "1080,1920");
 }
+
+#[test]
+fn two_creators_cameras_go_on_top_and_nothing_is_added_at_the_end() {
+    if !ffmpeg() {
+        eprintln!("ffmpeg isn't installed: skipped");
+        return;
+    }
+    let dir = temp("cams");
+    let src = video(&dir);
+    let cams = hive_studio::render::Stream::cams(
+        vec![[0.02, 0.65, 0.25, 0.3], [0.73, 0.65, 0.25, 0.3]],
+        None,
+        None,
+    )
+    .unwrap();
+    let studio = Studio::new(dir.join("work"), None, None).with_stream(Some(cams));
+    let m = hive_studio::Moment {
+        segments: vec![hive_studio::Segment {
+            start: 5.0,
+            end: 15.0,
+        }],
+        hook: "Le duel s'est joué là".into(),
+        caption: "#duel".into(),
+        kind: String::new(),
+        why: String::new(),
+        score: 8.0,
+    };
+    let out = dir.join("clip.mp4");
+    let made = studio.make(&src, &[], &m, &out).unwrap();
+    assert!(
+        (made.seconds - 10.0).abs() < 0.6,
+        "no end card: {}",
+        made.seconds
+    );
+    // a video whose cameras were already found isn't looked at again, even without an LLM
+    std::fs::write(
+        src.with_extension("cams.json"),
+        r#"{"cams": [[0.02, 0.65, 0.25, 0.3]]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        studio.find_cams(&src, &|_| {}).unwrap(),
+        vec![[0.02, 0.65, 0.25, 0.3]]
+    );
+}

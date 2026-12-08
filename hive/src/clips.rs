@@ -52,12 +52,17 @@ pub enum ClipsAction {
         /// Don't show the LLM the frames before cutting (dark moments are still left out).
         #[arg(long)]
         no_review: bool,
-        /// A stream's clips: the Twitch channel, named at the start and to follow at the end.
-        #[arg(long, requires = "webcam")]
+        /// A stream's clips: the Twitch channel, named at the start and to follow at the end
+        /// (with its camera from --webcam or --cams).
+        #[arg(long)]
         stream: Option<String>,
         /// Where the webcam is in the video, as fractions: x,y,w,h ("0.7,0,0.3,0.3").
-        #[arg(long, requires = "stream")]
+        #[arg(long, conflicts_with = "cams")]
         webcam: Option<String>,
+        /// Cameras on the players put on top, side by side: "auto" lets the LLM find them
+        /// (none found: the usual look), or boxes by hand: "0.02,0.7,0.2,0.25;0.78,0.7,0.2,0.25".
+        #[arg(long)]
+        cams: Option<String>,
         /// The end card's line (default "Rejoins-nous sur Twitch").
         #[arg(long)]
         follow: Option<String>,
@@ -144,26 +149,47 @@ fn make(studio: &Studio, video: &Path, m: &Moment, out: &Path) -> Result<hive_st
     Ok(made)
 }
 
-/// The stream's look, from `--stream` and `--webcam`.
-fn stream_of(
-    channel: Option<&str>,
-    webcam: Option<&str>,
-    follow: Option<&str>,
-) -> Result<Option<hive_studio::render::Stream>> {
-    let (Some(channel), Some(webcam)) = (channel, webcam) else {
-        return Ok(None);
-    };
-    let n: Vec<f64> = webcam
+fn parse_box(text: &str, flag: &str) -> Result<[f64; 4]> {
+    let n: Vec<f64> = text
         .split(',')
         .map(|v| v.trim().parse::<f64>())
         .collect::<std::result::Result<_, _>>()
-        .map_err(|_| anyhow::anyhow!("--webcam is x,y,w,h as fractions: 0.7,0,0.3,0.3"))?;
+        .map_err(|_| anyhow!("{flag} is x,y,w,h as fractions: 0.7,0,0.3,0.3"))?;
     let [x, y, w, h] = n[..] else {
-        anyhow::bail!("--webcam is x,y,w,h as fractions: 0.7,0,0.3,0.3");
+        anyhow::bail!("{flag} is x,y,w,h as fractions: 0.7,0,0.3,0.3");
     };
+    Ok([x, y, w, h])
+}
+
+/// The cameras on top, from `--webcam` or `--cams` (found by the LLM with "auto"), and a
+/// stream's channel from `--stream`. None: the usual look.
+fn look_of(
+    studio: &Studio,
+    video: &Path,
+    channel: Option<&str>,
+    webcam: Option<&str>,
+    cams: Option<&str>,
+    follow: Option<&str>,
+    say: &dyn Fn(&str),
+) -> Result<Option<hive_studio::render::Stream>> {
+    let boxes = match (webcam, cams.map(str::trim)) {
+        (Some(w), _) => vec![parse_box(w, "--webcam")?],
+        (None, Some("auto")) => studio.find_cams(video, say)?,
+        (None, Some(list)) => list
+            .split(';')
+            .filter(|b| !b.trim().is_empty())
+            .map(|b| parse_box(b, "--cams"))
+            .collect::<Result<_>>()?,
+        (None, None) => Vec::new(),
+    };
+    if boxes.is_empty() {
+        if channel.is_some() && cams.is_none() {
+            anyhow::bail!("--stream needs the camera: --webcam x,y,w,h or --cams auto");
+        }
+        return Ok(None);
+    }
     Ok(Some(
-        hive_studio::render::Stream::new([x, y, w, h], channel, follow)
-            .map_err(|e| anyhow::anyhow!(e))?,
+        hive_studio::render::Stream::cams(boxes, channel, follow).map_err(|e| anyhow!(e))?,
     ))
 }
 
@@ -189,16 +215,22 @@ pub fn run(action: ClipsAction) -> Result<()> {
             no_review,
             stream,
             webcam,
+            cams,
             follow,
             rules,
         } => {
             rules.apply(&mut opts)?;
-            let studio = studio.with_stream(stream_of(
+            let video = video_path(&video)?;
+            let look = look_of(
+                &studio,
+                &video,
                 stream.as_deref(),
                 webcam.as_deref(),
+                cams.as_deref(),
                 follow.as_deref(),
-            )?);
-            let video = video_path(&video)?;
+                &say,
+            )?;
+            let studio = studio.with_stream(look);
             let out = out.unwrap_or_else(|| default_out(&video));
             if let Some(c) = count {
                 opts.count = c;
