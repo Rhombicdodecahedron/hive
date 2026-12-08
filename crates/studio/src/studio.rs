@@ -89,6 +89,12 @@ impl Studio {
         }
     }
 
+    /// A stream's clips: the webcam on top, the channel's name and a card to follow it.
+    pub fn with_stream(mut self, stream: Option<crate::render::Stream>) -> Self {
+        self.layout.stream = stream;
+        self
+    }
+
     /// Once the moments are picked, each clip's parts transcribed again with `t`: a cheap
     /// first pass to find the moments, a better one only where it shows.
     pub fn with_clip_transcriber(mut self, t: Option<Box<dyn Transcriber>>) -> Self {

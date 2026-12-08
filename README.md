@@ -216,6 +216,12 @@ whisper.cpp's `whisper-server` on another computer, one with a GPU, instead of r
 `whisper_model` to a ggml model file for `whisper-cli`. A video that already has its
 `<name>.words.json` next to it (`[{"w", "s", "e"}]`) isn't transcribed again.
 
+A stream's clips (`--stream skeesox --webcam 0.7,0,0.3,0.3`) put the streamer's webcam on
+top, cut from where it sits in the video, the game under it, the channel's address sliding in
+for the first seconds and a two-second card to follow it at the end; never a face or a
+picture in that banner. A `<name>.chat.json` beside the video (`[{"t", "user", "text"}]`, the
+chat replay) shows the LLM where the viewers reacted.
+
 What the LLM looks for is written in [`prompt.rs`](crates/studio/src/prompt.rs): something
 that visibly happens and pays off inside the clip, a comparison players recognise, a
 secret only when it's found. Moments too dark to see are left out before any LLM sees

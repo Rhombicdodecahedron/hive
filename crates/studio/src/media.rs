@@ -227,7 +227,22 @@ impl Media {
                 .map_err(|e| Error::write(&ass, e))?;
             Some(ass.as_path())
         };
-        let graph = render::filtergraph(segments, &hook_files, subs, &font, layout);
+        let stream_files = match &layout.stream {
+            Some(st) => {
+                let address = work.join("address.txt");
+                let follow = work.join("follow.txt");
+                fs::write(&address, format!("twitch.tv/{}", st.channel))
+                    .map_err(|e| Error::write(&address, e))?;
+                fs::write(&follow, &st.follow).map_err(|e| Error::write(&follow, e))?;
+                Some((address, follow))
+            }
+            None => None,
+        };
+        let texts = stream_files.as_ref().map(|(a, f)| render::StreamTexts {
+            address: a,
+            follow: f,
+        });
+        let graph = render::filtergraph(segments, &hook_files, subs, &font, layout, texts.as_ref());
         let mut cmd = Command::new(&self.ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
         for s in segments {

@@ -1,12 +1,74 @@
 //! How a clip looks, as ffmpeg filters: the gameplay zoomed in the middle of a 9:16 frame, a
 //! blurred copy of it behind, the hook in a white box above, and the words below, one to three
-//! at a time, the one being said in colour.
+//! at a time, the one being said in colour. A stream's clip has the streamer's webcam on top
+//! instead, the channel's name sliding in at the start and a card to follow it at the end.
 
 use std::path::Path;
 
 use crate::media::FONT_FAMILY;
 use crate::moment::Segment;
 use crate::words::Word;
+
+/// A stream's clip: where the webcam is in the video, and the channel to follow.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stream {
+    /// The webcam's box in the video, as fractions of its width and height: x, y, w, h.
+    pub webcam: [f64; 4],
+    /// The channel's login ("skeesox"): letters, digits and "_" only.
+    pub channel: String,
+    /// The end card's line (default "Rejoins-nous sur Twitch").
+    pub follow: String,
+}
+
+impl Stream {
+    pub fn new(webcam: [f64; 4], channel: &str, follow: Option<&str>) -> Result<Self, String> {
+        let [x, y, w, h] = webcam;
+        if !(0.0..1.0).contains(&x)
+            || !(0.0..1.0).contains(&y)
+            || w <= 0.05
+            || h <= 0.05
+            || x + w > 1.001
+            || y + h > 1.001
+        {
+            return Err(
+                "the webcam's box is x,y,w,h as fractions of the video (0.7,0,0.3,0.3)".into(),
+            );
+        }
+        let channel = channel.trim().trim_start_matches('@').to_lowercase();
+        if channel.is_empty()
+            || channel.len() > 25
+            || !channel
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(format!("\"{channel}\" isn't a Twitch channel name"));
+        }
+        Ok(Self {
+            webcam,
+            channel,
+            follow: follow
+                .filter(|f| !f.trim().is_empty())
+                .unwrap_or("Rejoins-nous sur Twitch")
+                .to_owned(),
+        })
+    }
+
+    /// The webcam's band on top: full width, as tall as its box keeps its shape in a 16:9
+    /// video, between a quarter and a half of the frame.
+    pub fn cam_height(&self, layout: &Layout) -> u32 {
+        let [_, _, w, h] = self.webcam;
+        let tall = f64::from(layout.width) * (h * 9.0) / (w * 16.0);
+        (tall.clamp(
+            f64::from(layout.height) / 4.0,
+            f64::from(layout.height) / 2.0,
+        ) as u32)
+            / 2
+            * 2
+    }
+}
+
+/// How long the card to follow the channel stays at the end, after the clip itself.
+pub const END_CARD: f64 = 2.0;
 
 #[derive(Debug, Clone)]
 pub struct Layout {
@@ -26,6 +88,8 @@ pub struct Layout {
     /// filled under a third of a phone screen, and most viewers of a real page left in the
     /// first two seconds; the action sits in the middle of the picture, the sides can go.
     pub zoom: f64,
+    /// A stream's clip: the webcam on top.
+    pub stream: Option<Stream>,
 }
 
 impl Default for Layout {
@@ -41,6 +105,7 @@ impl Default for Layout {
             highlight: "&H0AD6FF&".into(),
             uppercase: true,
             zoom: 1.4,
+            stream: None,
         }
     }
 }
@@ -56,8 +121,11 @@ impl Layout {
         (self.height - self.band()) / 2
     }
 
-    /// Captions sit under the gameplay.
+    /// Captions sit under the gameplay; on a stream's clip, low on the game under the webcam.
     fn caption_margin(&self) -> u32 {
+        if self.stream.is_some() {
+            return 330;
+        }
         self.height - (self.band_top() + self.band()) - 260
     }
 }
@@ -202,6 +270,12 @@ pub fn ass_file(events: &[String], layout: &Layout) -> String {
     )
 }
 
+/// The text files a stream's clip draws: the channel's address, the end card's line.
+pub struct StreamTexts<'a> {
+    pub address: &'a Path,
+    pub follow: &'a Path,
+}
+
 /// The whole filter graph: one input per part, joined with tiny audio fades so cuts don't
 /// click, then the 9:16 frame, the hook, the captions, and loudness at -14 LUFS.
 pub fn filtergraph(
@@ -210,6 +284,7 @@ pub fn filtergraph(
     subtitles: Option<&Path>,
     font: &Path,
     layout: &Layout,
+    stream_texts: Option<&StreamTexts>,
 ) -> String {
     let (w, h) = (layout.width, layout.height);
     let (band, top) = (layout.band(), layout.band_top());
@@ -222,6 +297,12 @@ pub fn filtergraph(
     }
     for k in 0..segments.len() {
         g.push_str(&format!("[v{k}][a{k}]"));
+    }
+    if let (Some(st), Some(texts)) = (&layout.stream, stream_texts) {
+        stream_graph(
+            &mut g, segments, hook_files, subtitles, font, layout, st, texts,
+        );
+        return g;
     }
     g.push_str(&format!(
         "concat=n={}:v=1:a=1[vc][ac];[vc]split=2[bgsrc][fgsrc];\
@@ -255,6 +336,71 @@ pub fn filtergraph(
     g
 }
 
+/// A stream's clip: the webcam on top, the game under it, the hook where they meet, the
+/// channel's address sliding in for the first seconds, and a card to follow it at the end.
+#[allow(clippy::too_many_arguments)]
+fn stream_graph(
+    g: &mut String,
+    segments: &[Segment],
+    hook_files: &[impl AsRef<Path>],
+    subtitles: Option<&Path>,
+    font: &Path,
+    layout: &Layout,
+    st: &Stream,
+    texts: &StreamTexts,
+) {
+    let (w, h) = (layout.width, layout.height);
+    let cam = st.cam_height(layout);
+    let game = h - cam;
+    let [cx, cy, cw, ch] = st.webcam;
+    let length: f64 = segments.iter().map(Segment::len).sum();
+    g.push_str(&format!(
+        "concat=n={}:v=1:a=1[vc][ac];[vc]split=2[camsrc][gamesrc];\
+         [camsrc]crop=iw*{cw:.4}:ih*{ch:.4}:iw*{cx:.4}:ih*{cy:.4},scale={w}:{cam}:force_original_aspect_ratio=increase,crop={w}:{cam}[cam];\
+         [gamesrc]scale=-2:{game}:force_original_aspect_ratio=increase,crop={w}:{game}[game];\
+         [cam][game]vstack=inputs=2",
+        segments.len(),
+    ));
+    let fonts_dir = escape_path(font.parent().unwrap_or(Path::new(".")));
+    let font = escape_path(font);
+    let lines = hook_files.len() as u32;
+    let hook_top = (cam + 20)
+        .saturating_sub(lines * layout.hook_line / 2 + 40)
+        .max(40);
+    for (i, f) in hook_files.iter().enumerate() {
+        g.push_str(&format!(
+            ",drawtext=fontfile='{font}':textfile='{}':fontsize={}:fontcolor=black:box=1:boxcolor=white:boxborderw=18:x=(w-text_w)/2:y={}",
+            escape_path(f.as_ref()),
+            layout.hook_size,
+            hook_top + i as u32 * layout.hook_line
+        ));
+    }
+    if let Some(ass) = subtitles {
+        g.push_str(&format!(
+            ",subtitles='{}':fontsdir='{fonts_dir}'",
+            escape_path(ass)
+        ));
+    }
+    // the channel slides in under the webcam, stays, and fades out: no face, no picture
+    let address = escape_path(texts.address);
+    g.push_str(&format!(
+        ",drawtext=fontfile='{font}':textfile='{address}':fontsize=46:fontcolor=white:box=1:boxcolor=0x9146FF:boxborderw=16:\
+         x='if(lt(t,0.35),-text_w+(text_w+48)*t/0.35,48)':y={}:alpha='if(lt(t,2.4),1,max(0,(2.9-t)/0.5))':enable='lt(t,2.9)'",
+        cam + 40 + lines * layout.hook_line / 2,
+    ));
+    // the end card, after the clip: its last picture held, darkened, the channel to follow
+    let follow = escape_path(texts.follow);
+    g.push_str(&format!(
+        ",tpad=stop_mode=clone:stop_duration={END_CARD},\
+         drawbox=x=0:y=0:w=iw:h=ih:color=black@0.72:t=fill:enable='gte(t,{length:.2})',\
+         drawtext=fontfile='{font}':textfile='{follow}':fontsize=70:fontcolor=white:x=(w-text_w)/2:y=h/2-110:enable='gte(t,{length:.2})',\
+         drawtext=fontfile='{font}':textfile='{address}':fontsize=60:fontcolor=white:box=1:boxcolor=0x9146FF:boxborderw=20:x=(w-text_w)/2:y=h/2+10:enable='gte(t,{length:.2})'"
+    ));
+    g.push_str(&format!(
+        ",fps=30,format=yuv420p[v];[ac]apad=pad_dur={END_CARD},loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB[aout]"
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +423,7 @@ mod tests {
             None,
             Path::new("/f/font.ttf"),
             &layout,
+            None,
         );
         assert!(g.contains("scale=1512:850:force_original_aspect_ratio=increase,crop=1080:850"));
         let flat = Layout {
@@ -347,10 +494,58 @@ mod tests {
             Some(Path::new("/tmp/c.ass")),
             Path::new("/tmp/f.ttf"),
             &Layout::default(),
+            None,
         );
         assert!(g.contains("[0:v]") && g.contains("[1:a]") && g.contains("concat=n=2"));
         assert_eq!(g.matches("drawtext").count(), 2);
         assert!(g.contains("subtitles='/tmp/c.ass':fontsdir='/tmp'"));
+        assert!(g.ends_with("[aout]"));
+    }
+
+    #[test]
+    fn a_streams_clip_has_the_webcam_on_top_and_a_card_to_follow_at_the_end() {
+        assert!(Stream::new([0.7, 0.0, 0.3, 0.3], "skeesox", None).is_ok());
+        assert!(
+            Stream::new([0.8, 0.0, 0.3, 0.3], "skeesox", None).is_err(),
+            "past the edge"
+        );
+        assert!(Stream::new([0.7, 0.0, 0.3, 0.3], "a b", None).is_err());
+        let st = Stream::new([0.7, 0.0, 0.3, 0.3], "@SkeeSox", None).unwrap();
+        assert_eq!(
+            (st.channel.as_str(), st.follow.as_str()),
+            ("skeesox", "Rejoins-nous sur Twitch")
+        );
+        let layout = Layout {
+            stream: Some(st.clone()),
+            ..Layout::default()
+        };
+        // a 0.3×0.3 box of a 16:9 video is wider than tall: 607 px, within a quarter to a half
+        assert_eq!(st.cam_height(&layout), 606);
+        let segs = [Segment {
+            start: 0.0,
+            end: 20.0,
+        }];
+        let texts = StreamTexts {
+            address: Path::new("/tmp/addr.txt"),
+            follow: Path::new("/tmp/follow.txt"),
+        };
+        let g = filtergraph(
+            &segs,
+            &["/tmp/h0.txt"],
+            None,
+            Path::new("/tmp/f.ttf"),
+            &layout,
+            Some(&texts),
+        );
+        assert!(
+            g.contains("crop=iw*0.3000:ih*0.3000:iw*0.7000:ih*0.0000"),
+            "{g}"
+        );
+        assert!(g.contains("[cam][game]vstack=inputs=2"));
+        assert!(g.contains("scale=-2:1314"), "the game fills the rest: {g}");
+        assert!(g.contains("tpad=stop_mode=clone:stop_duration=2"));
+        assert!(g.contains("enable='gte(t,20.00)'"));
+        assert!(g.contains("apad=pad_dur=2"));
         assert!(g.ends_with("[aout]"));
     }
 }

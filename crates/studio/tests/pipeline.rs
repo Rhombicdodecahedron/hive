@@ -262,3 +262,48 @@ fn a_refusing_llm_says_what_to_check() {
         "{err}"
     );
 }
+
+#[test]
+fn a_streams_clip_has_its_webcam_on_top_and_ends_on_the_channel() {
+    if !ffmpeg() {
+        eprintln!("ffmpeg isn't installed: skipped");
+        return;
+    }
+    let dir = temp("stream");
+    let src = video(&dir);
+    let stream = hive_studio::render::Stream::new([0.7, 0.0, 0.3, 0.3], "skeesox", None).unwrap();
+    let studio = Studio::new(dir.join("work"), None, None).with_stream(Some(stream));
+    let m = hive_studio::Moment {
+        segments: vec![hive_studio::Segment {
+            start: 5.0,
+            end: 15.0,
+        }],
+        hook: "Quand le chat devient fou".into(),
+        caption: "#twitch".into(),
+        kind: String::new(),
+        why: String::new(),
+        score: 8.0,
+    };
+    let out = dir.join("clip.mp4");
+    let made = studio.make(&src, &[], &m, &out).unwrap();
+    assert!(
+        (made.seconds - 12.0).abs() < 0.6,
+        "10 s and the 2 s card to follow: {}",
+        made.seconds
+    );
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "1080,1920");
+}

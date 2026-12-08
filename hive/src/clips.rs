@@ -28,6 +28,15 @@ pub enum ClipsAction {
         /// Don't show the LLM the frames before cutting (dark moments are still left out).
         #[arg(long)]
         no_review: bool,
+        /// A stream's clips: the Twitch channel, named at the start and to follow at the end.
+        #[arg(long, requires = "webcam")]
+        stream: Option<String>,
+        /// Where the webcam is in the video, as fractions: x,y,w,h ("0.7,0,0.3,0.3").
+        #[arg(long, requires = "stream")]
+        webcam: Option<String>,
+        /// The end card's line (default "Rejoins-nous sur Twitch").
+        #[arg(long)]
+        follow: Option<String>,
     },
     /// The video's transcript, one timed line per line (transcribed first if needed).
     Transcript { video: PathBuf },
@@ -99,6 +108,29 @@ fn make(studio: &Studio, video: &Path, m: &Moment, out: &Path) -> Result<hive_st
     Ok(made)
 }
 
+/// The stream's look, from `--stream` and `--webcam`.
+fn stream_of(
+    channel: Option<&str>,
+    webcam: Option<&str>,
+    follow: Option<&str>,
+) -> Result<Option<hive_studio::render::Stream>> {
+    let (Some(channel), Some(webcam)) = (channel, webcam) else {
+        return Ok(None);
+    };
+    let n: Vec<f64> = webcam
+        .split(',')
+        .map(|v| v.trim().parse::<f64>())
+        .collect::<std::result::Result<_, _>>()
+        .map_err(|_| anyhow::anyhow!("--webcam is x,y,w,h as fractions: 0.7,0,0.3,0.3"))?;
+    let [x, y, w, h] = n[..] else {
+        anyhow::bail!("--webcam is x,y,w,h as fractions: 0.7,0,0.3,0.3");
+    };
+    Ok(Some(
+        hive_studio::render::Stream::new([x, y, w, h], channel, follow)
+            .map_err(|e| anyhow::anyhow!(e))?,
+    ))
+}
+
 /// Words are optional for a hand-made clip: without them it simply has no captions.
 fn load_words(video: &Path) -> Result<Vec<hive_studio::Word>> {
     let path = words::path_for(video);
@@ -119,7 +151,15 @@ pub fn run(action: ClipsAction) -> Result<()> {
             out,
             count,
             no_review,
+            stream,
+            webcam,
+            follow,
         } => {
+            let studio = studio.with_stream(stream_of(
+                stream.as_deref(),
+                webcam.as_deref(),
+                follow.as_deref(),
+            )?);
             let video = video_path(&video)?;
             let out = out.unwrap_or_else(|| default_out(&video));
             if let Some(c) = count {
