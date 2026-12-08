@@ -50,7 +50,8 @@ pub struct Settings {
     pub whisper_model: Option<PathBuf>,
     /// The videos' language, for the transcriber (default "fr").
     pub language: Option<String>,
-    /// Clips per video (default 6), and their length in seconds (default 15 to 40).
+    /// Clips per video (default 6; 0: as many as the LLM finds worth it), and their length in
+    /// seconds (default 15 to 40).
     pub count: Option<usize>,
     pub min_seconds: Option<f64>,
     pub max_seconds: Option<f64>,
@@ -160,7 +161,7 @@ impl Settings {
     pub fn options(&self) -> Options {
         let d = Options::default();
         Options {
-            count: self.count.unwrap_or(d.count).max(1),
+            count: self.count.unwrap_or(d.count),
             min: self.min_seconds.unwrap_or(d.min),
             max: self.max_seconds.unwrap_or(d.max),
             language: self.language.clone().unwrap_or(d.language),

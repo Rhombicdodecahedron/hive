@@ -43,10 +43,27 @@ pub fn pick_system(guidelines: &str) -> String {
     }
 }
 
-pub fn pick_user(title: &str, transcript: &str, count: usize, min: f64, max: f64) -> String {
+/// `count`: how many moments; None lets the LLM judge how many the video holds, up to `most`.
+pub fn pick_user(
+    title: &str,
+    transcript: &str,
+    count: Option<usize>,
+    most: usize,
+    min: f64,
+    max: f64,
+) -> String {
+    let how_many = match count {
+        Some(n) => format!("Propose the {n} best moments"),
+        // a weak clip costs the account more than a missing one: TikTok shows the next post
+        // of a page to fewer people after one that isn't watched to the end
+        None => format!(
+            "Propose every moment that makes a clip worth watching to the end, as many as \
+             the video really holds and no more (none if nothing does), at most {most}"
+        ),
+    };
     format!(
         "Video: {title}\n\
-         Propose the {count} best moments, best first, each {min:.0} to {max:.0} seconds. \
+         {how_many}, best first, each {min:.0} to {max:.0} seconds. \
          Times are those of the transcript lines (mm:ss.s); a moment ends a little after the \
          last words when the payoff is visual.\n\n\
          Answer with JSON only, no other text:\n\
@@ -75,4 +92,18 @@ pub fn review_user(m: &Moment) -> String {
         },
         m.segments_text()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick_user;
+
+    #[test]
+    fn the_llm_is_told_how_many_or_left_to_judge() {
+        let fixed = pick_user("t", "00:01.0 salut", Some(13), 15, 15.0, 40.0);
+        assert!(fixed.contains("Propose the 13 best moments"), "{fixed}");
+        let free = pick_user("t", "00:01.0 salut", None, 16, 15.0, 40.0);
+        assert!(free.contains("as many as the video really holds"), "{free}");
+        assert!(free.contains("at most 16"));
+    }
 }

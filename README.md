@@ -201,7 +201,7 @@ base_url = "http://localhost:11434/v1" # Ollama here; default https://api.openai
 model = "qwen2.5vl:7b"                # one that sees pictures, to judge the frames
 transcriber = "elevenlabs"            # ELEVENLABS_API_KEY, or "whisper" (whisper.cpp)
 language = "fr"
-count = 6                             # clips per video, 15 to 40 s each
+count = 6                             # clips per video (0: as many as are worth it), 15 to 40 s
 guidelines = "Hashtags: #gta6 #gta6fr. Address the viewer informally."
 ```
 

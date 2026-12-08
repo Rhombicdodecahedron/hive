@@ -22,7 +22,7 @@ pub enum ClipsAction {
         /// Where the clips go (default: a folder next to the video).
         #[arg(long, short)]
         out: Option<PathBuf>,
-        /// How many clips (default from the config, or 6).
+        /// How many clips (default from the config, or 6); 0: as many as the LLM finds worth it.
         #[arg(long)]
         count: Option<usize>,
         /// Don't show the LLM the frames before cutting (dark moments are still left out).
@@ -123,7 +123,7 @@ pub fn run(action: ClipsAction) -> Result<()> {
             let video = video_path(&video)?;
             let out = out.unwrap_or_else(|| default_out(&video));
             if let Some(c) = count {
-                opts.count = c.max(1);
+                opts.count = c;
             }
             opts.review &= !no_review;
             let made = studio.auto(&video, &out, &opts, &say)?;
@@ -191,7 +191,7 @@ pub fn mcp_tools() -> Value {
              "out": {"type": "string", "description": "Where to save the clip (default: <video>-clips/<hook>.mp4)"}},
            "required": ["video", "segments", "hook"]}},
         {"name": "hive_make_clips", "description": "All of it with the LLM set up in hive's [studio] config: transcript, moments, frame check, clips. Takes minutes. Without an LLM set up, pick the moments yourself with hive_transcript, hive_frames and hive_make_clip.",
-         "inputSchema": {"type": "object", "properties": {"video": video, "count": {"type": "integer"}, "out": {"type": "string"}}, "required": ["video"]}}
+         "inputSchema": {"type": "object", "properties": {"video": video, "count": {"type": "integer", "description": "How many clips; 0 lets the LLM decide"}, "out": {"type": "string"}}, "required": ["video"]}}
     ])
 }
 
@@ -250,7 +250,7 @@ fn mcp_run(home: &Home, name: &str, args: &Value) -> Result<Value> {
         }
         _ => {
             if let Some(c) = args["count"].as_u64() {
-                opts.count = (c as usize).max(1);
+                opts.count = c as usize;
             }
             let out = arg("out")
                 .map(PathBuf::from)

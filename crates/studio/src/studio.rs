@@ -15,8 +15,12 @@ use crate::transcribe::Transcriber;
 use crate::words::{self, Word};
 use crate::{Error, Result};
 
+/// The most clips from one video when the LLM decides how many.
+pub const MOST: usize = 15;
+
 #[derive(Debug, Clone)]
 pub struct Options {
+    /// How many clips; 0: as many as the LLM finds worth it, up to [`MOST`].
     pub count: usize,
     pub min: f64,
     pub max: f64,
@@ -213,11 +217,20 @@ impl Studio {
             } else {
                 say(&format!("asking {} for the best moments", llm.name()));
             }
-            let want = (opts.count * 2).div_ceil(windows.len()) + 1;
+            let ask = if opts.count == 0 {
+                None
+            } else {
+                Some((opts.count * 2).div_ceil(windows.len()) + 1)
+            };
             let answer = llm.ask(
                 &system,
                 &[Part::Text(prompt::pick_user(
-                    &title, text, want, opts.min, opts.max,
+                    &title,
+                    text,
+                    ask,
+                    MOST.div_ceil(windows.len()) + 1,
+                    opts.min,
+                    opts.max,
                 ))],
             )?;
             let moments = moment::parse(&answer).map_err(|e| Error::Llm {
@@ -238,7 +251,12 @@ impl Studio {
                 out.push(m);
             }
         }
-        out.truncate(opts.count * 2);
+        // some won't survive the frame check: twice what was asked, or all the LLM found
+        out.truncate(if opts.count == 0 {
+            MOST * 2
+        } else {
+            opts.count * 2
+        });
         Ok(out)
     }
 
@@ -344,7 +362,7 @@ impl Studio {
         say(&format!("{} moments proposed", moments.len()));
         let mut made = Vec::new();
         for m in moments {
-            if made.len() >= opts.count {
+            if made.len() >= if opts.count == 0 { MOST } else { opts.count } {
                 break;
             }
             let verdict = self.check(video, &m, opts)?;
