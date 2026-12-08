@@ -496,7 +496,7 @@ fn device() -> FakeDevice {
 #[test]
 fn switches_account_picks_in_order_and_posts() {
     let app = quick_app();
-    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "momentsdegta6"]);
+    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "pixelheist"]);
     let dev = device();
     let mut said = Vec::new();
     let mut say = |s: &str| said.push(s.to_owned());
@@ -509,11 +509,11 @@ fn switches_account_picks_in_order_and_posts() {
         ],
     };
     let report = TikTok::new(&mut ui, &dev, &app, &mut say)
-        .publish(&post("momentsdegta6", media))
+        .publish(&post("pixelheist", media))
         .unwrap();
     assert!(report.posted, "{report:?}");
     assert!(report.problems.is_empty(), "{report:?}");
-    assert_eq!(ui.current, "momentsdegta6");
+    assert_eq!(ui.current, "pixelheist");
     assert_eq!(ui.picked, [0, 1, 2, 3]);
     // the space after the last #tag closes TikTok's suggestions; TikTok trims it when posting
     assert_eq!(ui.caption.trim_end(), "GTA 5 vs GTA 6 ✈️\n#gta6 #lasalle");
@@ -532,7 +532,7 @@ fn an_account_the_phone_lacks_is_never_posted_on() {
     let mut say = |_: &str| {};
     let err = TikTok::new(&mut ui, &dev, &app, &mut say)
         .publish(&post(
-            "momentsdegta6",
+            "pixelheist",
             Media::Video {
                 file: "a.mp4".into(),
             },
@@ -542,7 +542,7 @@ fn an_account_the_phone_lacks_is_never_posted_on() {
         Error::NotOnPhone {
             handle, current, ..
         } => {
-            assert_eq!(handle.as_str(), "momentsdegta6");
+            assert_eq!(handle.as_str(), "pixelheist");
             assert_eq!(current, "@animedailyclips");
         }
         other => panic!("{other:?}"),
@@ -554,11 +554,11 @@ fn an_account_the_phone_lacks_is_never_posted_on() {
 #[test]
 fn a_draft_stops_before_post() {
     let app = quick_app();
-    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
     let dev = device();
     let mut say = |_: &str| {};
     let mut p = post(
-        "momentsdegta6",
+        "pixelheist",
         Media::Video {
             file: "a.mp4".into(),
         },
@@ -575,7 +575,7 @@ fn a_draft_stops_before_post() {
 #[test]
 fn a_cancelled_post_stops_before_post() {
     let app = quick_app();
-    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
     let dev = device();
     let cancel = hive_core::Cancel::new();
     let stop = cancel.clone();
@@ -588,7 +588,7 @@ fn a_cancelled_post_stops_before_post() {
     let err = TikTok::new(&mut ui, &dev, &app, &mut say)
         .with_cancel(cancel)
         .publish(&post(
-            "momentsdegta6",
+            "pixelheist",
             Media::Video {
                 file: "a.mp4".into(),
             },
@@ -611,13 +611,13 @@ fn video(account: &str) -> Post {
 #[test]
 fn a_popup_in_the_way_is_closed() {
     let app = quick_app();
-    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
     ui.popup = true;
     let dev = device();
     let mut said = Vec::new();
     let mut say = |s: &str| said.push(s.to_owned());
     let report = TikTok::new(&mut ui, &dev, &app, &mut say)
-        .publish(&video("momentsdegta6"))
+        .publish(&video("pixelheist"))
         .unwrap();
     assert!(report.posted, "{report:?}");
     assert!(!ui.popup);
@@ -630,10 +630,10 @@ fn a_popup_in_the_way_is_closed() {
 #[test]
 fn hashtag_suggestions_left_open_are_closed_before_going_on() {
     let app = quick_app();
-    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
     let dev = device();
     let mut say = |_: &str| {};
-    let mut p = video("momentsdegta6");
+    let mut p = video("pixelheist");
     p.caption = "fin du film #gta6".into();
     let report = TikTok::new(&mut ui, &dev, &app, &mut say)
         .publish(&p)
@@ -641,7 +641,7 @@ fn hashtag_suggestions_left_open_are_closed_before_going_on() {
     assert!(report.posted && report.problems.is_empty(), "{report:?}");
     assert_eq!(ui.visibility, "Friends");
 
-    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
     ui.sticky_suggestions = true;
     let report = TikTok::new(&mut ui, &dev, &app, &mut say)
         .publish(&p)
@@ -656,41 +656,41 @@ fn hashtag_suggestions_left_open_are_closed_before_going_on() {
 #[test]
 fn a_made_up_handle_after_a_switch_is_reloaded() {
     let app = quick_app();
-    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "momentsdegta6"]);
+    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "pixelheist"]);
     ui.placeholder_after_switch = 2;
     let dev = device();
     let mut say = |_: &str| {};
     let report = TikTok::new(&mut ui, &dev, &app, &mut say)
-        .publish(&video("momentsdegta6"))
+        .publish(&video("pixelheist"))
         .unwrap();
     assert!(report.posted, "{report:?}");
-    assert_eq!((ui.current.as_str(), ui.switches), ("momentsdegta6", 1));
+    assert_eq!((ui.current.as_str(), ui.switches), ("pixelheist", 1));
 }
 
 #[test]
 fn a_made_up_handle_is_read_from_edit_profile() {
     let app = quick_app();
-    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "momentsdegta6"]);
+    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "pixelheist"]);
     ui.placeholder_after_switch = usize::MAX;
     ui.edit_profile = true;
     let dev = device();
     let mut say = |_: &str| {};
     let report = TikTok::new(&mut ui, &dev, &app, &mut say)
-        .publish(&video("momentsdegta6"))
+        .publish(&video("pixelheist"))
         .unwrap();
     assert!(report.posted, "{report:?}");
-    assert_eq!(ui.current, "momentsdegta6");
+    assert_eq!(ui.current, "pixelheist");
 }
 
 #[test]
 fn a_made_up_handle_that_stays_waits_and_never_posts() {
     let app = quick_app();
-    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "momentsdegta6"]);
+    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "pixelheist"]);
     ui.placeholder_after_switch = usize::MAX;
     let dev = device();
     let mut say = |_: &str| {};
     let err = TikTok::new(&mut ui, &dev, &app, &mut say)
-        .publish(&video("momentsdegta6"))
+        .publish(&video("pixelheist"))
         .unwrap_err();
     assert!(err.is_waiting(), "{err:?}");
     assert!(err.to_string().contains("@user7395027716"), "{err}");
@@ -700,7 +700,7 @@ fn a_made_up_handle_that_stays_waits_and_never_posts() {
 #[test]
 fn the_account_is_never_taken_from_a_made_up_handle() {
     let app = quick_app();
-    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
     ui.placeholder = usize::MAX;
     let dev = device();
     let mut say = |_: &str| {};
@@ -713,7 +713,7 @@ fn the_account_is_never_taken_from_a_made_up_handle() {
 #[test]
 fn signs_in_another_account_with_the_mailed_code() {
     let app = quick_app();
-    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
     ui.remembered = true;
     let dev = device();
     let mut say = |_: &str| {};
@@ -734,18 +734,18 @@ fn signs_in_another_account_with_the_mailed_code() {
         .unwrap();
     assert_eq!(h.as_str(), "newstreamer");
     assert!(!ui.avatar_sheet, "the welcome sheet was closed");
-    assert!(ui.accounts.contains(&"momentsdegta6".to_string()));
+    assert!(ui.accounts.contains(&"pixelheist".to_string()));
 }
 
 #[test]
 fn a_code_only_goes_to_a_phone_asking_for_one() {
     let app = quick_app();
-    let mut ui = FakeTikTok::new("momentsdegta6", &["momentsdegta6"]);
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
     let dev = device();
     let mut say = |_: &str| {};
     let r = TikTok::new(&mut ui, &dev, &app, &mut say).finish_sign_in("482913");
     assert!(r.is_err());
-    assert_eq!(ui.current, "momentsdegta6");
+    assert_eq!(ui.current, "pixelheist");
     let bad = TikTok::new(&mut ui, &dev, &app, &mut say).start_sign_in("pas une adresse");
     assert!(matches!(bad, Err(Error::Invalid(_))));
 }
@@ -753,7 +753,7 @@ fn a_code_only_goes_to_a_phone_asking_for_one() {
 #[test]
 fn reads_the_accounts_own_videos_newest_first() {
     let app = quick_app();
-    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "momentsdegta6"]);
+    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "pixelheist"]);
     ui.videos = vec![
         (
             "La mini-map de GTA 6 est en 3D 🗺️ Tu peux aussi repasser en …\u{2060}more".into(),
@@ -764,11 +764,11 @@ fn reads_the_accounts_own_videos_newest_first() {
     ];
     let dev = device();
     let mut say = |_: &str| {};
-    let h = Handle::new("momentsdegta6").unwrap();
+    let h = Handle::new("pixelheist").unwrap();
     let posts = TikTok::new(&mut ui, &dev, &app, &mut say)
         .read_own_posts(&h, 10)
         .unwrap();
-    assert_eq!(ui.current, "momentsdegta6", "read on the right account");
+    assert_eq!(ui.current, "pixelheist", "read on the right account");
     assert_eq!(posts.len(), 3, "{posts:?}");
     assert_eq!(
         (
