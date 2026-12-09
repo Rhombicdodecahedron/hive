@@ -4,7 +4,7 @@
 //!
 //! 1. words: a word-timed transcript (`<video>.words.json`), from ElevenLabs or whisper.cpp;
 //! 2. moments: an LLM reads the transcript and proposes the moments worth a clip;
-//! 3. check: frames of each moment, judged dark or not by their brightness, and by the LLM
+//! 3. check: frames of each moment, judged black or not by their brightness (unless keep_dark), and by the LLM
 //!    when it can see pictures (menus, maps, nothing happening);
 //! 4. render: ffmpeg cuts the parts, stacks them 9:16 over a blurred copy, writes the hook on
 //!    top and the words underneath, as they are said.

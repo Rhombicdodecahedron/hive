@@ -59,6 +59,8 @@ pub struct Settings {
     pub guidelines: Option<String>,
     /// Show the LLM frames of each moment before making it (default true).
     pub review: Option<bool>,
+    /// Make dark moments too (a horror game).
+    pub keep_dark: Option<bool>,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -168,6 +170,7 @@ impl Settings {
             guidelines: self.guidelines.clone().unwrap_or_default(),
             rules: d.rules,
             review: self.review.unwrap_or(d.review),
+            keep_dark: self.keep_dark.unwrap_or(d.keep_dark),
         }
     }
 }

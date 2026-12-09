@@ -52,6 +52,9 @@ pub enum ClipsAction {
         /// Don't show the LLM the frames before cutting (dark moments are still left out).
         #[arg(long)]
         no_review: bool,
+        /// Make dark moments too (a horror game): nothing is left out for being dark.
+        #[arg(long)]
+        keep_dark: bool,
         /// A stream's clips: the Twitch channel, named at the start and to follow at the end
         /// (with its camera from --webcam or --cams).
         #[arg(long)]
@@ -235,6 +238,7 @@ pub fn run(action: ClipsAction) -> Result<()> {
             out,
             count,
             no_review,
+            keep_dark,
             stream,
             webcam,
             cams,
@@ -267,6 +271,7 @@ pub fn run(action: ClipsAction) -> Result<()> {
                 opts.count = c;
             }
             opts.review &= !no_review;
+            opts.keep_dark |= keep_dark;
             let made = studio.auto(&video, &out, &opts, &say)?;
             println!("{} clips in {}", made.len(), out.display());
             for m in &made {

@@ -62,8 +62,8 @@ Crates depend inwards only: `core` ← `adb` ← `uia2`, `core` ← `tiktok`, an
   `hive --version` and `GET /api/version` say what is running.
 - Studio: API keys come from environment variables only, never the config file or a log.
   What the LLM is asked lives in `prompt.rs`; a rule about what makes a good clip goes there,
-  backed by numbers from real posts. A clip that might show nothing (dark, a menu) is left
-  out rather than made.
+  backed by numbers from real posts. A clip that might show nothing (a black screen, a menu) is
+  left out rather than made, unless the run asks for dark moments (`--keep-dark`, a horror game).
 
 ## Issues & PRs
 

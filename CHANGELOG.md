@@ -3,6 +3,15 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.4.1 (2026-12-10)
+
+- `hive clips auto --keep-dark` (or `studio.keep_dark`) makes dark moments too, for a horror
+  game: nothing is left out for being dark, by the brightness or by the LLM's look.
+- Without it, only black frames count as dark: a frame is judged by its brighter part, so a dark
+  corridor lit by a lamp is kept (it used to go with an average brightness under 38).
+- When every moment found is left out, hive says so ("no clip made…") instead of failing to
+  write `moments.json` in a folder that was never made.
+
 ## 0.4.0 (2026-12-09)
 
 - Posting: when TikTok asks, once Post is tapped, to confirm posting to everyone, hive confirms

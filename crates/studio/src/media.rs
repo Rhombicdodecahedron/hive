@@ -158,8 +158,8 @@ impl Media {
         Ok(out)
     }
 
-    /// The average brightness (0 to 255) of the frame at `t`.
-    pub fn brightness(&self, video: &Path, t: f64) -> Result<f64> {
+    /// How bright the brighter part of the frame at `t` is: its 90th percentile (0 to 255).
+    pub fn light(&self, video: &Path, t: f64) -> Result<f64> {
         let out = self.run(
             "ffmpeg",
             Command::new(&self.ffmpeg)
@@ -169,7 +169,7 @@ impl Media {
                     "-frames:v",
                     "1",
                     "-vf",
-                    "scale=160:-2,signalstats,metadata=print:key=lavfi.signalstats.YAVG",
+                    "scale=160:-2,signalstats,metadata=print:key=lavfi.signalstats.YHIGH",
                     "-f",
                     "null",
                     "-",
@@ -178,7 +178,7 @@ impl Media {
         let text = String::from_utf8_lossy(&out.stderr).into_owned()
             + &String::from_utf8_lossy(&out.stdout);
         text.lines()
-            .find_map(|l| l.split("YAVG=").nth(1)?.trim().parse().ok())
+            .find_map(|l| l.split("YHIGH=").nth(1)?.trim().parse().ok())
             .ok_or_else(|| Error::Tool {
                 tool: "ffmpeg",
                 message: "no brightness reading".into(),

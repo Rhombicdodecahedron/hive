@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use hive_studio::llm::{Anthropic, OpenAi};
-use hive_studio::{Llm, Options, Part, Studio, Word};
+use hive_studio::{Llm, Moment, Options, Part, Segment, Studio, Word};
 use serde_json::{Value, json};
 
 fn ffmpeg() -> bool {
@@ -492,4 +492,56 @@ fn a_clip_follows_its_template() {
         .success();
     assert!(ok && frame.is_file());
     println!("frame at {}", frame.display());
+}
+
+/// A horror game: nearly black, but a lamp lights part of the picture.
+fn lit_dark(dir: &Path) -> PathBuf {
+    let path = dir.join("lamp.mp4");
+    let ok = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("color=0x060606:s=640x360:r=30:d=20,drawbox=x=220:y=100:w=220:h=150:color=0x8a7a50:t=fill")
+        .args(["-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=20"])
+        .args(["-filter_complex", "[0][1]concat=n=2:v=1:a=0", "-c:v", "libx264", "-preset", "veryfast"])
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    path
+}
+
+#[test]
+fn a_dark_game_lit_by_a_lamp_is_kept_a_black_screen_isnt_unless_asked() {
+    if !ffmpeg() {
+        eprintln!("ffmpeg isn't installed: skipped");
+        return;
+    }
+    let dir = temp("dark");
+    let src = lit_dark(&dir);
+    let studio = Studio::new(dir.join("work"), None, None);
+    let moment = |a: f64, b: f64| Moment {
+        segments: vec![Segment { start: a, end: b }],
+        hook: "h".into(),
+        caption: String::new(),
+        kind: String::new(),
+        why: String::new(),
+        score: 5.0,
+    };
+    let opts = Options::default();
+    assert!(
+        studio.check(&src, &moment(2.0, 18.0), &opts).unwrap().keep,
+        "a lamp in the dark"
+    );
+    let black = studio.check(&src, &moment(22.0, 38.0), &opts).unwrap();
+    assert!(!black.keep && black.reason.contains("black"), "{black:?}");
+    let keep_dark = Options {
+        keep_dark: true,
+        ..Options::default()
+    };
+    assert!(
+        studio
+            .check(&src, &moment(22.0, 38.0), &keep_dark)
+            .unwrap()
+            .keep
+    );
 }

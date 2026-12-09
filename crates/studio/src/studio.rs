@@ -30,6 +30,9 @@ pub struct Options {
     /// The rules the LLM picks moments with, in place of [`prompt::RULES`]; empty: those.
     pub rules: String,
     pub review: bool,
+    /// Make dark moments too (a horror game): no frame is judged too dark, by the brightness or
+    /// by the LLM.
+    pub keep_dark: bool,
 }
 
 impl Default for Options {
@@ -42,6 +45,7 @@ impl Default for Options {
             guidelines: String::new(),
             rules: String::new(),
             review: true,
+            keep_dark: false,
         }
     }
 }
@@ -62,8 +66,10 @@ pub struct Made {
     pub moment: Moment,
 }
 
-/// Frames darker than this (average brightness, 0 to 255) show next to nothing.
-const DARK: f64 = 38.0;
+/// A frame whose brighter part (its 90th percentile, 0 to 255) is darker than this shows next
+/// to nothing: a black screen. A dark corridor with a lit lamp, a monster or a webcam in it
+/// isn't, and is left to the LLM's look.
+const DARK: f64 = 40.0;
 /// A transcript longer than this is shown to the LLM in parts.
 const WINDOW_CHARS: usize = 45_000;
 
@@ -308,19 +314,18 @@ impl Studio {
     pub fn check(&self, video: &Path, m: &Moment, opts: &Options) -> Result<Verdict> {
         let times = Self::frame_times(m, 6);
         let mut dark = 0;
-        for t in &times {
-            if self.media.brightness(video, *t)? < DARK {
-                dark += 1;
+        if !opts.keep_dark {
+            for t in &times {
+                if self.media.light(video, *t)? < DARK {
+                    dark += 1;
+                }
             }
         }
         let dark = f64::from(dark) / times.len() as f64;
         if dark >= 0.5 {
             return Ok(Verdict {
                 keep: false,
-                reason: format!(
-                    "too dark: {:.0} % of its frames show next to nothing",
-                    dark * 100.0
-                ),
+                reason: format!("too dark: {:.0} % of its frames are black", dark * 100.0),
                 dark,
             });
         }
@@ -335,7 +340,11 @@ impl Studio {
         self.media.sheet(video, &times, &sheet)?;
         let png = fs::read(&sheet).map_err(|e| Error::read(&sheet, e))?;
         let answer = llm.ask(
-            prompt::REVIEW_SYSTEM,
+            if opts.keep_dark {
+                prompt::REVIEW_SYSTEM_DARK_OK
+            } else {
+                prompt::REVIEW_SYSTEM
+            },
             &[Part::Png(png), Part::Text(prompt::review_user(m))],
         )?;
         let (keep, reason) = parse_verdict(&answer);
@@ -421,6 +430,7 @@ impl Studio {
         }
         say(&format!("{} moments proposed", moments.len()));
         let mut made = Vec::new();
+        let mut left_out = 0;
         for m in moments {
             if made.len() >= if opts.count == 0 { MOST } else { opts.count } {
                 break;
@@ -428,6 +438,7 @@ impl Studio {
             let verdict = self.check(video, &m, opts)?;
             if !verdict.keep {
                 say(&format!("left out \"{}\": {}", m.hook, verdict.reason));
+                left_out += 1;
                 continue;
             }
             let file = out_dir.join(format!("{:02}-{}.mp4", made.len() + 1, slug(&m.hook)));
@@ -436,6 +447,12 @@ impl Studio {
             let clip = self.make(video, &shown, &m, &file)?;
             write_caption(out_dir, &clip, &Self::title(video))?;
             made.push(clip);
+        }
+        if made.is_empty() {
+            return Err(Error::Input(format!(
+                "no clip made: the {} moments found were all left out (see why above)",
+                left_out
+            )));
         }
         let manifest = out_dir.join("moments.json");
         let text = serde_json::to_string_pretty(&made).map_err(|e| Error::write(&manifest, e))?;

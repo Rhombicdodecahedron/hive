@@ -104,6 +104,14 @@ menu, map, inventory, phone screen or loading screen fills a large part of it, o
 nothing seems to happen. Otherwise keep it. Answer with JSON only: \
 {\"keep\": true|false, \"reason\": \"one short sentence\"}";
 
+/// The same, for a channel whose moments are dark on purpose (a horror game).
+pub const REVIEW_SYSTEM_DARK_OK: &str = "\
+You check a clip before it is made, from frames taken across it (left to right, top to \
+bottom, time in the corner). The game is dark on purpose: never reject a clip for being dark. \
+Reject it when a menu, map, inventory, phone screen or loading screen fills a large part of \
+it, or when nothing seems to happen. Otherwise keep it. Answer with JSON only: \
+{\"keep\": true|false, \"reason\": \"one short sentence\"}";
+
 pub fn review_user(m: &Moment) -> String {
     format!(
         "The clip's hook: \"{}\". What should happen: {}. Parts: {}.",
