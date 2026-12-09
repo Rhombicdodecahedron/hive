@@ -3,6 +3,11 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.3.1 (2026-12-09)
+
+- A template's chat scrolls like a real one: each message comes in on the bottom row and the
+  newer ones push it up until it leaves (it used to stay on a fixed row).
+
 ## 0.3.0 (2026-12-09)
 
 - A clip's look drawn by hand: `hive clips auto --template look.json` places video zones (a

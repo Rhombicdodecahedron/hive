@@ -421,17 +421,17 @@ pub fn graph(
         let [x, y, _, ch] = c.at;
         let lines = c.lines.clamp(1, 8) as u32;
         let step = px(ch, h) / lines;
-        // each message shows 4 s in the next slot from the bottom, so they don't overlap
-        for (k, (at, file)) in chat_files.iter().enumerate() {
-            let slot = lines - 1 - (k as u32 % lines);
-            g.push_str(&format!(
-                ",drawtext=fontfile='{font_e}':textfile='{}':fontsize={}:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=12:x={}:y={}:enable='between(t,{at:.2},{:.2})'",
-                escape_path(file),
-                c.size,
-                px(x, w) + 12,
-                px(y, h) + slot * step,
-                at + 4.0
-            ));
+        let times: Vec<f64> = chat_files.iter().map(|(at, _)| *at).collect();
+        for (k, (_, file)) in chat_files.iter().enumerate() {
+            for (from, to, above) in chat_rows(&times, k, lines as usize) {
+                g.push_str(&format!(
+                    ",drawtext=fontfile='{font_e}':textfile='{}':fontsize={}:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=12:x={}:y={}:enable='between(t,{from:.2},{to:.2})'",
+                    escape_path(file),
+                    c.size,
+                    px(x, w) + 12,
+                    px(y, h) + (lines - 1 - above as u32) * step,
+                ));
+            }
         }
     }
     let end = t.outro_seconds();
@@ -461,6 +461,34 @@ pub fn graph(
 
 /// The chat's messages worth showing in a clip: inside its parts, short, no link or mention,
 /// at least 1.5 s apart, at most 10; times in the clip.
+/// How long a chat message stays on screen.
+const CHAT_SECONDS: f64 = 4.0;
+
+/// Like a real chat: message `k` comes in on the bottom row, each newer one pushes it up a row,
+/// and it leaves after `CHAT_SECONDS` or once pushed past the top. (from, to, rows above the
+/// bottom) for each stretch of time it stays on one row.
+fn chat_rows(times: &[f64], k: usize, lines: usize) -> Vec<(f64, f64, usize)> {
+    let start = times[k];
+    let end = start + CHAT_SECONDS;
+    let mut out = Vec::new();
+    let mut from = start;
+    let newer = times[k + 1..].iter().copied().filter(|&t| t < end);
+    for (above, t) in newer.enumerate() {
+        if t > from {
+            out.push((from, t, above));
+        }
+        from = t;
+        if above + 1 >= lines {
+            return out;
+        }
+    }
+    let above = times[k + 1..].iter().filter(|&&t| t < end).count();
+    if above < lines && end > from {
+        out.push((from, end, above));
+    }
+    out
+}
+
 pub fn shown_messages(chat: &[crate::chat::Message], segments: &[Segment]) -> Vec<ShownMessage> {
     let mut out: Vec<ShownMessage> = Vec::new();
     let mut offset = 0.0;
@@ -495,6 +523,19 @@ pub fn shown_messages(chat: &[crate::chat::Message], segments: &[Segment]) -> Ve
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_newer_message_pushes_the_older_ones_up() {
+        let t = [1.0, 2.0, 2.5, 9.0];
+        assert_eq!(
+            chat_rows(&t, 0, 3),
+            vec![(1.0, 2.0, 0), (2.0, 2.5, 1), (2.5, 5.0, 2)]
+        );
+        assert_eq!(chat_rows(&t, 1, 3), vec![(2.0, 2.5, 0), (2.5, 6.0, 1)]);
+        // two rows: the first is pushed out by the third
+        assert_eq!(chat_rows(&t, 0, 2), vec![(1.0, 2.0, 0), (2.0, 2.5, 1)]);
+        assert_eq!(chat_rows(&t, 3, 2), vec![(9.0, 13.0, 0)]);
+    }
+
     use super::*;
 
     fn zone(name: &str, at: Rect) -> Zone {
