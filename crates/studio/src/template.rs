@@ -310,6 +310,53 @@ impl Template {
     }
 }
 
+/// An effect at a time of the clip (seconds from its start).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Beat {
+    pub kind: String,
+    pub from: f64,
+    pub to: f64,
+}
+
+/// The moment's effects in the clip's time: its parts (silences cut) played back to back. An
+/// effect that falls in a cut silence moves to the next part; past the clip, it goes.
+pub fn beats(effects: &[crate::moment::Effect], segments: &[crate::moment::Segment]) -> Vec<Beat> {
+    let clip = |t: f64| {
+        let mut at = 0.0;
+        for s in segments {
+            if t < s.end {
+                return Some(at + (t - s.start).max(0.0));
+            }
+            at += s.len();
+        }
+        None
+    };
+    let length: f64 = segments.iter().map(|s| s.len()).sum();
+    effects
+        .iter()
+        .filter_map(|e| {
+            let from = clip(e.at)?;
+            let by_itself = match e.kind.as_str() {
+                "scare" => 0.35,
+                "cam" => 3.0,
+                _ => 2.0,
+            };
+            let to = e
+                .until
+                .and_then(clip)
+                .filter(|&u| u > from + 0.3)
+                .unwrap_or(from + by_itself)
+                .min(from + 8.0)
+                .min(length);
+            (to > from).then(|| Beat {
+                kind: e.kind.clone(),
+                from,
+                to,
+            })
+        })
+        .collect()
+}
+
 fn px(f: f64, of: u32) -> u32 {
     ((f * f64::from(of)) as u32) / 2 * 2
 }
@@ -338,18 +385,32 @@ pub fn graph(
     subtitles: Option<&Path>,
     fonts: &Path,
     cuts: &[f64],
+    beats: &[Beat],
 ) {
     let (w, h) = (layout.width, layout.height);
     let cuts: &[f64] = if t.cuts == "none" { &[] } else { cuts };
     let videos: Vec<&Zone> = t.zones.iter().filter(|z| z.picture.is_none()).collect();
     let blur = t.background.is_empty() || t.background == "blur";
-    let splits = videos.len() + usize::from(blur);
+    // the streamer's camera, shown big while they react: only when the template places it
+    let cam = videos
+        .iter()
+        .find(|z| z.name == "cam")
+        .and_then(|z| z.source.map(|s| (s, z.border.clone())));
+    let bigs: Vec<&Beat> = if cam.is_some() {
+        beats.iter().filter(|b| b.kind == "cam").take(2).collect()
+    } else {
+        Vec::new()
+    };
+    let splits = videos.len() + usize::from(blur) + bigs.len();
     g.push_str(&format!("[vc]split={}", splits.max(1)));
     for i in 0..videos.len() {
         g.push_str(&format!("[z{i}src]"));
     }
     if blur {
         g.push_str("[bgsrc]");
+    }
+    for k in 0..bigs.len() {
+        g.push_str(&format!("[big{k}src]"));
     }
     if splits == 0 {
         g.push_str("[unused]");
@@ -447,7 +508,68 @@ pub fn graph(
         }
         last = "li".to_owned();
     }
+    if let Some(([sx, sy, sw, sh], border)) = &cam {
+        // half the screen, in the middle, fading in and out
+        let (bw, bh) = (w, px(0.42, h));
+        let by = (h - bh) / 2;
+        let border = border
+            .as_deref()
+            .and_then(hex)
+            .map(|c| format!(",drawbox=x=0:y=0:w=iw:h=ih:color={c}:t=8"))
+            .unwrap_or_default();
+        for (k, b) in bigs.iter().enumerate() {
+            g.push_str(&format!(
+                "[big{k}src]crop=iw*{sw:.4}:ih*{sh:.4}:iw*{sx:.4}:ih*{sy:.4},scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh}{border},format=yuva420p,\
+                 fade=t=in:st={a:.2}:d=0.25:alpha=1,fade=t=out:st={z:.2}:d=0.25:alpha=1[big{k}];\
+                 [{last}][big{k}]overlay=0:{by}:enable='between(t,{a:.2},{e:.2})'[lb{k}];",
+                a = b.from,
+                z = (b.to - 0.25).max(b.from),
+                e = b.to,
+            ));
+            last = format!("lb{k}");
+        }
+    }
     g.push_str(&format!("[{last}]null"));
+    // a slow push in on the peaks: in over 0.4 s, held, out over 0.5 s
+    let zooms: Vec<String> = beats
+        .iter()
+        .filter(|b| b.kind == "zoom")
+        .map(|b| {
+            format!(
+                "min(1,max(0,(it-{a:.2})/0.4))*min(1,max(0,({z:.2}-it)/0.5))",
+                a = b.from,
+                z = b.to
+            )
+        })
+        .collect();
+    if !zooms.is_empty() {
+        let z = zooms
+            .iter()
+            .skip(1)
+            .fold(zooms[0].clone(), |acc, x| format!("max({acc},{x})"));
+        g.push_str(&format!(
+            ",zoompan=z='1+0.12*{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={w}x{h}:fps=30"
+        ));
+    }
+    // a jump scare: the picture shakes for a third of a second and flashes
+    let scares: Vec<&Beat> = beats.iter().filter(|b| b.kind == "scare").collect();
+    if !scares.is_empty() {
+        let on = scares
+            .iter()
+            .map(|b| format!("between(t,{:.2},{:.2})", b.from, b.to))
+            .collect::<Vec<_>>()
+            .join("+");
+        g.push_str(&format!(
+            ",crop=w=iw-36:h=ih-36:x='18+if({on},16*sin(t*97),0)':y='18+if({on},16*cos(t*83),0)',scale={w}:{h}"
+        ));
+        for b in &scares {
+            g.push_str(&format!(
+                ",drawbox=x=0:y=0:w=iw:h=ih:color=white@0.6:t=fill:enable='between(t,{:.2},{:.2})'",
+                b.from,
+                b.from + 0.1
+            ));
+        }
+    }
     // where two parts meet: a short white flash, so the jump reads as a cut, not a glitch
     for c in cuts {
         g.push_str(&format!(
@@ -907,6 +1029,46 @@ pub fn shown_messages(chat: &[crate::chat::Message], segments: &[Segment]) -> Ve
 #[cfg(test)]
 mod tests {
     #[test]
+    fn effects_land_at_their_time_in_the_clip() {
+        use crate::moment::{Effect, Segment};
+        let parts = [
+            Segment {
+                start: 100.0,
+                end: 110.0,
+            },
+            Segment {
+                start: 200.0,
+                end: 205.0,
+            },
+        ];
+        let e = |kind: &str, at: f64, until: Option<f64>| Effect {
+            kind: kind.into(),
+            at,
+            until,
+        };
+        let b = super::beats(
+            &[
+                e("scare", 104.0, None),
+                e("cam", 201.0, Some(204.0)),
+                e("zoom", 150.0, None),
+                e("zoom", 300.0, None),
+            ],
+            &parts,
+        );
+        let got: Vec<(&str, f64, f64)> =
+            b.iter().map(|b| (b.kind.as_str(), b.from, b.to)).collect();
+        // 150 s fell between the parts: it moves to the next one; past the clip, it goes
+        assert_eq!(
+            got,
+            vec![
+                ("scare", 4.0, 4.35),
+                ("cam", 11.0, 14.0),
+                ("zoom", 10.0, 12.0)
+            ]
+        );
+    }
+
+    #[test]
     fn a_newer_message_pushes_the_older_ones_up() {
         let t = [1.0, 2.0, 2.5, 9.0];
         assert_eq!(
@@ -1002,6 +1164,7 @@ mod tests {
             None,
             Path::new("/tmp/fonts"),
             &[10.0],
+            &[],
         );
         assert!(g.contains("color=c=0x101418:s=1080x1920"), "{g}");
         assert!(

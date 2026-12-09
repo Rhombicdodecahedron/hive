@@ -285,6 +285,7 @@ fn a_streams_clip_has_its_webcam_on_top_and_ends_on_the_channel() {
         kind: String::new(),
         why: String::new(),
         score: 8.0,
+        effects: Vec::new(),
     };
     let out = dir.join("clip.mp4");
     let made = studio.make(&src, &[], &m, &out).unwrap();
@@ -335,6 +336,7 @@ fn two_creators_cameras_go_on_top_and_nothing_is_added_at_the_end() {
         kind: String::new(),
         why: String::new(),
         score: 8.0,
+        effects: Vec::new(),
     };
     let out = dir.join("clip.mp4");
     let made = studio.make(&src, &[], &m, &out).unwrap();
@@ -449,15 +451,39 @@ fn a_clip_follows_its_template() {
     .unwrap();
     let studio = Studio::new(dir.join("work"), None, None).with_template(Some(t));
     let m = hive_studio::Moment {
-        segments: vec![hive_studio::Segment {
-            start: 5.0,
-            end: 15.0,
-        }],
+        // two parts: a cut at 5 s of the clip, and every effect
+        segments: vec![
+            hive_studio::Segment {
+                start: 5.0,
+                end: 10.0,
+            },
+            hive_studio::Segment {
+                start: 20.0,
+                end: 25.0,
+            },
+        ],
         hook: "Le saut le plus fou".into(),
         caption: "#gta6".into(),
         kind: String::new(),
         why: String::new(),
         score: 8.0,
+        effects: vec![
+            hive_studio::moment::Effect {
+                kind: "scare".into(),
+                at: 6.0,
+                until: None,
+            },
+            hive_studio::moment::Effect {
+                kind: "zoom".into(),
+                at: 7.0,
+                until: Some(9.0),
+            },
+            hive_studio::moment::Effect {
+                kind: "cam".into(),
+                at: 21.0,
+                until: Some(24.0),
+            },
+        ],
     };
     let out = dir.join("clip.mp4");
     let said = ["il", "a", "sauté", "par", "dessus"]
@@ -495,6 +521,19 @@ fn a_clip_follows_its_template() {
         .success();
     assert!(ok && frame.is_file());
     println!("frame at {}", frame.display());
+    for at in ["1.1", "3.0", "7.5"] {
+        let f = dir.join(format!("frame-{at}.png"));
+        let ok = Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-ss", at, "-i"])
+            .arg(&out)
+            .args(["-frames:v", "1"])
+            .arg(&f)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        println!("frame at {}", f.display());
+    }
 }
 
 /// A horror game: nearly black, but a lamp lights part of the picture.
@@ -529,6 +568,7 @@ fn a_dark_game_lit_by_a_lamp_is_kept_a_black_screen_isnt_unless_asked() {
         kind: String::new(),
         why: String::new(),
         score: 5.0,
+        effects: Vec::new(),
     };
     let opts = Options::default();
     assert!(

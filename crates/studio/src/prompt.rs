@@ -67,6 +67,15 @@ Leave out: long quiet play, menus and loading screens, talk about the stream its
 peak or reaction isn't inside the clip. The hook names the story, not the game: \"He thought \
 the door was locked…\", not \"Horror game moment\".";
 
+/// What the edit can do at a moment's high points: asked with every moment.
+pub const EFFECTS: &str = "\
+Effects, for the edit: 0 to 3 a moment, none rather than a wrong one, each at a time inside \
+its parts. \"zoom\": a slow push in on the peak, at the instant it lands (until: when it is \
+over, 2 s by default). \"cam\": the streamer's camera shown big while they react, from the \
+reaction's first second to its last (a stream with a face cam only). \"scare\": a short \
+shake and flash, exactly on a jump scare or a scream (a [loud] line), never elsewhere. \
+Leave \"effects\" empty for a moment with no clear peak.";
+
 /// `rules` empty: [`RULES`].
 pub fn pick_system(rules: &str, guidelines: &str) -> String {
     let rules = if rules.trim().is_empty() {
@@ -110,7 +119,9 @@ pub fn pick_user(
          Answer with JSON only, no other text:\n\
          {{\"moments\": [{{\"segments\": [[\"mm:ss.s\", \"mm:ss.s\"]], \"hook\": \"…\", \
          \"caption\": \"… #tag #tag\", \"kind\": \"fail|surprise|comparison|secret|funny\", \
-         \"why\": \"one sentence\", \"score\": 1-10}}]}}\n\n\
+         \"why\": \"one sentence\", \"score\": 1-10, \
+         \"effects\": [{{\"kind\": \"zoom|cam|scare\", \"at\": \"mm:ss.s\", \"until\": \"mm:ss.s\"}}]}}]}}\n\n\
+         {EFFECTS}\n\n\
          Transcript:\n{transcript}"
     )
 }

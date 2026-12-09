@@ -3,6 +3,24 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.5.0 (2026-12-10)
+
+- Picking moments hears the video: the loudness, second by second, marks where the sound
+  jumps (a scream, a burst of laughter, a jump scare) as `[loud]` lines in the transcript the
+  LLM reads (kept beside the video in `<name>.loud.json`).
+- A stream (a video with its chat replay) gets rules of its own on top of any prompt: a clip
+  tells a small story (setup, rise, peak, reaction), and what makes one (a scare, a fit of
+  laughter, a fail or a clutch, the streamer and the chat, players squabbling).
+- Effects the LLM places at a moment's high points, in a template's clips: a slow zoom on the
+  peak, the streamer's camera shown big while they react, a shake and a flash on a jump scare.
+- A template's hook stays 3.5 s by default (`hook.seconds`, 0 for the whole clip), and where two
+  parts meet there's a short white flash and a soft whoosh (`cuts = "none"` to turn it off).
+- Captions take a colour per voice when the transcriber tells voices apart: ElevenLabs is now
+  asked who speaks, and each clip's parts are transcribed again together, in one request, so a
+  voice keeps its colour throughout. The one who speaks most stays white. With
+  `studio.transcriber = "whisper"` and `studio.clip_transcriber = "elevenlabs"`, the long video
+  is read for free and only the clips are paid for.
+
 ## 0.4.1 (2026-12-10)
 
 - `hive clips auto --keep-dark` (or `studio.keep_dark`) makes dark moments too, for a horror

@@ -47,6 +47,49 @@ pub struct Moment {
     /// How sure the LLM is, 1 to 10.
     #[serde(default)]
     pub score: f64,
+    /// What the edit does at its high points, a template's clips only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
+}
+
+/// An effect at a time of the source: "zoom" (a slow push in on the peak), "cam" (the
+/// streamer's camera big while they react) or "scare" (a shake and a flash, on a jump scare).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Effect {
+    pub kind: String,
+    pub at: f64,
+    /// Where it ends; None: as long as its kind lasts by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<f64>,
+}
+
+/// The effects kept: known kinds, inside the clip's parts, three at most, and a camera shown big
+/// only twice (more is a different clip).
+pub fn keep_effects(effects: Vec<Effect>, segments: &[Segment]) -> Vec<Effect> {
+    let inside = |t: f64| {
+        segments
+            .iter()
+            .any(|s| t >= s.start - 0.3 && t <= s.end + 0.3)
+    };
+    let mut out: Vec<Effect> = Vec::new();
+    for e in effects {
+        let kind = e.kind.trim().to_lowercase();
+        if !matches!(kind.as_str(), "zoom" | "cam" | "scare") || !inside(e.at) {
+            continue;
+        }
+        if kind == "cam" && out.iter().filter(|x| x.kind == "cam").count() >= 2 {
+            continue;
+        }
+        out.push(Effect {
+            kind,
+            until: e.until.filter(|&u| u > e.at),
+            ..e
+        });
+        if out.len() == 3 {
+            break;
+        }
+    }
+    out
 }
 
 impl Moment {
@@ -104,6 +147,7 @@ impl Moment {
         if self.hook.is_empty() {
             return Err("no hook".into());
         }
+        self.effects = keep_effects(std::mem::take(&mut self.effects), &self.segments);
         Ok(self)
     }
 
@@ -165,6 +209,21 @@ fn moment(v: &Value) -> Option<Moment> {
         kind: text("kind"),
         why: text("why"),
         score: v.get("score").and_then(time).unwrap_or(0.0),
+        effects: v
+            .get("effects")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|e| {
+                        Some(Effect {
+                            kind: e.get("kind")?.as_str()?.to_owned(),
+                            at: time(e.get("at")?)?,
+                            until: e.get("until").and_then(time),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -282,6 +341,7 @@ mod tests {
             kind: String::new(),
             why: String::new(),
             score: 0.0,
+            effects: Vec::new(),
         };
         let v = m.clone().validated(100.0, 15.0, 40.0).unwrap();
         assert_eq!(
@@ -313,6 +373,7 @@ mod tests {
             kind: String::new(),
             why: String::new(),
             score: 0.0,
+            effects: Vec::new(),
         };
         let mut b = a.clone();
         b.segments = vec![Segment {

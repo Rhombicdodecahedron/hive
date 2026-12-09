@@ -298,6 +298,7 @@ impl Media {
     }
 
     /// Cut, stack and caption the parts into a 1080×1920 clip.
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &self,
         video: &Path,
@@ -305,6 +306,7 @@ impl Media {
         words: &[Word],
         hook: &str,
         layout: &Layout,
+        beats: &[crate::template::Beat],
         out: &Path,
     ) -> Result<()> {
         if segments.is_empty() {
@@ -402,6 +404,7 @@ impl Media {
                     subs,
                     font.parent().unwrap_or(Path::new(".")),
                     &cuts,
+                    beats,
                 );
                 g
             }

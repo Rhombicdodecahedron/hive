@@ -143,6 +143,7 @@ fn moment_from(segments: &str, hook: &str, caption: &str) -> Result<Moment> {
         kind: String::new(),
         why: String::new(),
         score: 0.0,
+        effects: Vec::new(),
     })
 }
 

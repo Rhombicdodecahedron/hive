@@ -423,8 +423,9 @@ impl Studio {
         if let Some(dir) = out.parent() {
             fs::create_dir_all(dir).map_err(|e| Error::write(dir, e))?;
         }
+        let beats = crate::template::beats(&m.effects, &segments);
         self.media
-            .render(video, &segments, &words, &m.hook, &self.layout, out)?;
+            .render(video, &segments, &words, &m.hook, &self.layout, &beats, out)?;
         let seconds = self.media.duration(out)?;
         Ok(Made {
             file: out.to_path_buf(),
@@ -679,6 +680,7 @@ mod tests {
             kind: String::new(),
             why: String::new(),
             score: 0.0,
+            effects: Vec::new(),
         }
     }
 
