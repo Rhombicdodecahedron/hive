@@ -58,6 +58,8 @@ Crates depend inwards only: `core` ← `adb` ← `uia2`, `core` ← `tiktok`, an
   rules for every surface are in [DESIGN.md](DESIGN.md); what Hive is for, who it's for and the
   constraints it keeps are in [PRODUCT.md](PRODUCT.md). Read both before changing what people see.
 - Comments say why, not what; keep them sparse and match the surrounding style.
+- A change people notice bumps `version` in `Cargo.toml` and gets a line in `CHANGELOG.md`:
+  `hive --version` and `GET /api/version` say what is running.
 - Studio: API keys come from environment variables only, never the config file or a log.
   What the LLM is asked lives in `prompt.rs`; a rule about what makes a good clip goes there,
   backed by numbers from real posts. A clip that might show nothing (dark, a menu) is left

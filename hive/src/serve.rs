@@ -726,6 +726,14 @@ fn route(state: &Shared, method: &Method, parts: &[&str], body: &str) -> Result<
         serde_json::from_str(body).context("the body isn't a post (JSON)")
     };
     Ok(match (method, parts) {
+        (Method::Get, ["api", "version"]) => (
+            200,
+            json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "commit": env!("HIVE_COMMIT"),
+                "day": env!("HIVE_COMMIT_DAY"),
+            }),
+        ),
         (Method::Get, ["api", "phones"]) => {
             (200, serde_json::to_value(&*state.phones.read().unwrap())?)
         }

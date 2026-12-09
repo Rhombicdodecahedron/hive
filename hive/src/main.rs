@@ -18,10 +18,20 @@ use hive_core::{Handle, Media, Post, Serial, Visibility};
 use crate::engine::Hive;
 use crate::queue::{Queue, local, parse_time};
 
+/// "0.2.0 (870b7c0, 2026-12-09)": the release and the commit it was built from.
+pub const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("HIVE_COMMIT"),
+    ", ",
+    env!("HIVE_COMMIT_DAY"),
+    ")"
+);
+
 #[derive(Parser)]
 #[command(
     name = "hive",
-    version,
+    version = VERSION,
     about = "Plug Android phones in, and they post your videos and slideshows to TikTok."
 )]
 struct Cli {
