@@ -51,6 +51,8 @@ struct FakeTikTok {
     suggestions: bool,
     /// Some TikTok versions keep the suggestions open after a space too, until Back.
     sticky_suggestions: bool,
+    /// The suggestions cover the middle of the post screen only, not Post.
+    low_suggestions: bool,
     /// Post doesn't show again once the description is typed (the screen still settling)…
     post_slow: bool,
     /// …until a Back, which on the post screen goes back to the editor, as on a real phone.
@@ -93,6 +95,7 @@ impl FakeTikTok {
             discarded: false,
             suggestions: false,
             sticky_suggestions: false,
+            low_suggestions: false,
             post_slow: false,
             post_hidden: false,
             placeholder: 0,
@@ -179,6 +182,10 @@ impl Ui for FakeTikTok {
             });
         }
         let covered = self.screen == Posting && self.suggestions;
+        // a list over the middle only: Post still shows, who can view the post doesn't
+        if covered && self.low_suggestions && s.contains("text(\"Post\")") {
+            return Ok(ids(&["post"]));
+        }
         if self.screen == Posting && self.post_hidden && s.contains("text(\"Post\")") {
             return Ok(vec![]);
         }
@@ -703,6 +710,19 @@ fn hashtag_suggestions_left_open_are_closed_before_going_on() {
     assert_eq!(
         (ui.visibility.as_str(), ui.screen),
         ("Friends", Screen::Done)
+    );
+
+    // the list left open over the middle only, Post still showing above it
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.sticky_suggestions = true;
+    ui.low_suggestions = true;
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&p)
+        .unwrap();
+    assert!(report.posted && report.problems.is_empty(), "{report:?}");
+    assert_eq!(
+        (ui.visibility.as_str(), ui.screen, ui.caption.as_str()),
+        ("Friends", Screen::Done, "fin du film #gta6 ")
     );
 }
 

@@ -928,19 +928,24 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     }
 
     /// Replace what a box holds with `text`, then put the keyboard away so it covers nothing.
+    fn type_text(&mut self, el: &ElementId, text: &str) -> Result<()> {
+        self.tap(el)?;
+        self.ui.set_text(el, text)?;
+        self.hide_keyboard()
+    }
+
+    /// [`Self::type_text`] for a box of the post screen, then back to the post screen itself.
     /// TikTok turns typed #hashtags into hashtags by itself, but while the text ends on one (or
     /// on an @mention) it keeps a list of suggestions open over the post screen, which hid the
     /// rest of the steps: a space after it closes the list, and TikTok trims it when posting.
-    fn type_into(&mut self, el: &ElementId, text: &str) -> Result<()> {
-        self.tap(el)?;
+    fn type_on_post_screen(&mut self, el: &ElementId, text: &str) -> Result<()> {
         let last = text.split_whitespace().last().unwrap_or_default();
         if last.starts_with('#') || last.starts_with('@') {
-            self.ui.set_text(el, &format!("{text} "))?;
+            self.type_text(el, &format!("{text} "))?;
         } else {
-            self.ui.set_text(el, text)?;
+            self.type_text(el, text)?;
         }
-        self.hide_keyboard()?;
-        self.settle_post_screen()
+        self.settle_post_screen(text.contains(['#', '@']))
     }
 
     /// Back to the post screen itself once something was typed: when its Post button stays
@@ -949,11 +954,18 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     /// keyboard closes, and a Back then leaves the post screen for the editor: so Post is waited
     /// for as long as any button first, and if the Back did land on the editor, its Next goes
     /// back to the post screen, which keeps what was typed.
-    fn settle_post_screen(&mut self) -> Result<()> {
+    ///
+    /// With hashtags or mentions typed, the list may also stay open over the middle of the
+    /// screen only, Post still showing: then the row of who can view the post is what it hides.
+    fn settle_post_screen(&mut self, tagged: bool) -> Result<()> {
         let (post, field) = (self.app.post_screen.post.clone(), self.app.timeouts.field);
-        if self.find1(&post, field)?.is_some() {
+        let row = self.app.post_screen.visibility_row.clone();
+        if self.find1(&post, field)?.is_some()
+            && (!tagged || self.find1(&row, field.min(2.0))?.is_some())
+        {
             return Ok(());
         }
+        (self.say)("hashtag suggestions or a list cover the post screen: closing them");
         self.back()?;
         if self.find1(&post, field)?.is_none()
             && let Some(next) = self.find1(&self.app.editor.next.clone(), 1.0)?
@@ -1074,7 +1086,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 .push(format!("TikTok's sound search wasn't there: {fix}"));
             return self.back_to_editor();
         };
-        self.type_into(&search, sound)?;
+        self.type_text(&search, sound)?;
         match self.find1(&e.sound_search_go, t.field)? {
             Some(go) => self.tap(&go)?,
             None => self.ui.key(keycode::ENTER)?,
@@ -1219,7 +1231,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             steps.push((
                 "type the title",
                 Box::new(move |me, r| match me.find(&boxes, me.app.timeouts.field)? {
-                    Some(b) => me.type_into(&b, &title),
+                    Some(b) => me.type_on_post_screen(&b, &title),
                     None => {
                         r.notes.push(
                             "no title box on this post screen: the title was left out".into(),
@@ -1235,7 +1247,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             steps.push((
                 "type the description",
                 Box::new(move |me, r| match me.find(&boxes, me.app.timeouts.field)? {
-                    Some(b) => me.type_into(&b, &caption),
+                    Some(b) => me.type_on_post_screen(&b, &caption),
                     None => {
                         r.problems.push(
                             "the description box wasn't there: paste the description yourself"
