@@ -48,6 +48,9 @@ pub struct OwnPosts {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Obstacles {
     pub dismiss: Vec<String>,
+    /// Buttons that keep a half-made post in TikTok's drafts.
+    #[serde(default)]
+    pub keep: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

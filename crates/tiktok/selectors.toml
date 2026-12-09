@@ -126,6 +126,12 @@ visibility_names = ["Everyone", "Friends", "Only you"]
 dismiss = [
   'new UiSelector().textMatches("(?i)(not now|maybe later|later|skip|dismiss|got it|no thanks|keep editing|don.t allow)")',
 ]
+# A post left half made on the phone (a step a person had to finish): TikTok asks what to do
+# with it before anything else. It goes to TikTok's drafts, where it can still be finished;
+# never "Discard", which throws it away.
+keep = [
+  'new UiSelector().textMatches("(?i)save (as |to )?drafts?")',
+]
 
 [timeouts]  # seconds
 launch = 20.0     # the app opens, a tab or screen shows up

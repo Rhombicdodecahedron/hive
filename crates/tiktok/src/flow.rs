@@ -200,6 +200,13 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 return Ok(true);
             }
         }
+        for s in self.app.obstacles.keep.clone() {
+            if let Some(b) = self.ui.find_all(&sel(&s), None)?.into_iter().next() {
+                (self.say)("a post left half made was in the way: kept in TikTok's drafts");
+                self.tap(&b)?;
+                return Ok(true);
+            }
+        }
         // one round trip, filtered on the phone: a full dumpsys window is megabytes
         let focus = self
             .dev

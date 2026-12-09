@@ -43,6 +43,10 @@ struct FakeTikTok {
     posted: bool,
     /// A popup over the post screen, closed with "Not now".
     popup: bool,
+    /// TikTok asking what to do with a post left half made: "Save draft" or "Discard".
+    draft_prompt: bool,
+    drafts: u32,
+    discarded: bool,
     /// The hashtag suggestions TikTok lists while the description ends on a #tag.
     suggestions: bool,
     /// Some TikTok versions keep the suggestions open after a space too, until Back.
@@ -84,6 +88,9 @@ impl FakeTikTok {
             sheet: false,
             posted: false,
             popup: false,
+            draft_prompt: false,
+            drafts: 0,
+            discarded: false,
             suggestions: false,
             sticky_suggestions: false,
             post_slow: false,
@@ -147,6 +154,15 @@ impl Ui for FakeTikTok {
             return Ok((0..self.gallery)
                 .map(|i| ElementId(format!("circle:{i}")))
                 .collect());
+        }
+        if self.draft_prompt {
+            return Ok(if s.contains("save (as |to )?drafts?") {
+                ids(&["save_draft"])
+            } else if s.contains("Discard") {
+                ids(&["discard"])
+            } else {
+                vec![]
+            });
         }
         if self.popup {
             return Ok(if s.contains("not now") {
@@ -324,6 +340,14 @@ impl Ui for FakeTikTok {
                 self.placeholder = self.placeholder_after_switch;
             }
             "not_now" => self.popup = false,
+            "save_draft" => {
+                self.draft_prompt = false;
+                self.drafts += 1;
+            }
+            "discard" => {
+                self.draft_prompt = false;
+                self.discarded = true;
+            }
             "edit" => self.screen = EditProfile,
             "create" => self.screen = Camera,
             "gallery" => self.screen = Picker,
@@ -638,6 +662,22 @@ fn a_popup_in_the_way_is_closed() {
         said.iter().any(|s| s.starts_with("closing a popup")),
         "{said:?}"
     );
+}
+
+#[test]
+fn a_post_left_half_made_is_kept_in_the_drafts_never_thrown_away() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.draft_prompt = true;
+    let dev = device();
+    let mut said = Vec::new();
+    let mut say = |s: &str| said.push(s.to_owned());
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&video("pixelheist"))
+        .unwrap();
+    assert!(report.posted, "{report:?}");
+    assert_eq!((ui.drafts, ui.discarded), (1, false));
+    assert!(said.iter().any(|s| s.contains("drafts")), "{said:?}");
 }
 
 #[test]
