@@ -230,6 +230,21 @@ impl Media {
         }
         let work = self.work_dir()?;
         let font = self.font()?;
+        // a template's captions: its size, colour and case
+        let styled;
+        let layout = match layout.template.as_ref().and_then(|t| t.captions.as_ref()) {
+            Some(c) => {
+                styled = render::Layout {
+                    caption_size: c.size.clamp(20, 160),
+                    highlight: crate::template::ass_colour(&c.highlight)
+                        .unwrap_or_else(|| layout.highlight.clone()),
+                    uppercase: c.uppercase,
+                    ..layout.clone()
+                };
+                &styled
+            }
+            None => layout,
+        };
         let mut hook_files = Vec::new();
         for (i, line) in render::hook_lines(hook, layout).iter().enumerate() {
             let p = work.join(format!("hook{i}.txt"));
@@ -264,7 +279,39 @@ impl Media {
             address: a,
             follow: f,
         });
-        let graph = render::filtergraph(segments, &hook_files, subs, &font, layout, texts.as_ref());
+        let graph = match &layout.template {
+            Some(t) => {
+                // the chat's messages of the moment, when the template has a place for them
+                let mut chat_files = Vec::new();
+                if t.chat.is_some() {
+                    let chat = crate::chat::load(video).unwrap_or_default();
+                    for (i, m) in crate::template::shown_messages(&chat, segments)
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let p = work.join(format!("chat{i}.txt"));
+                        fs::write(&p, &m.text).map_err(|e| Error::write(&p, e))?;
+                        chat_files.push((m.t, p));
+                    }
+                }
+                let mut g = String::new();
+                render::parts(&mut g, segments);
+                g.push_str(&format!("concat=n={}:v=1:a=1[vc][ac];", segments.len()));
+                let length: f64 = segments.iter().map(Segment::len).sum();
+                crate::template::graph(
+                    &mut g,
+                    t,
+                    layout,
+                    length,
+                    &hook_files,
+                    subs,
+                    &font,
+                    &chat_files,
+                );
+                g
+            }
+            None => render::filtergraph(segments, &hook_files, subs, &font, layout, texts.as_ref()),
+        };
         let mut cmd = Command::new(&self.ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
         for s in segments {

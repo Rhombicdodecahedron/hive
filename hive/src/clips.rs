@@ -63,6 +63,10 @@ pub enum ClipsAction {
         /// (none found: the usual look), or boxes by hand: "0.02,0.7,0.2,0.25;0.78,0.7,0.2,0.25".
         #[arg(long)]
         cams: Option<String>,
+        /// A look drawn by hand (Clipdeck's zoning), as JSON: zones, pictures, captions, chat,
+        /// banner, end card, sound. Wins over --stream, --webcam and --cams.
+        #[arg(long, value_name = "FILE")]
+        template: Option<PathBuf>,
         /// The end card's line (default "Rejoins-nous sur Twitch").
         #[arg(long)]
         follow: Option<String>,
@@ -149,6 +153,24 @@ fn make(studio: &Studio, video: &Path, m: &Moment, out: &Path) -> Result<hive_st
     Ok(made)
 }
 
+/// The template from `--template`, its cameras found by the LLM when it asks for them.
+fn template_of(
+    studio: &Studio,
+    video: &Path,
+    file: &Path,
+    say: &dyn Fn(&str),
+) -> Result<hive_studio::template::Template> {
+    let text = std::fs::read_to_string(file)
+        .with_context(|| format!("couldn't read the template {}", file.display()))?;
+    let mut t: hive_studio::template::Template = serde_json::from_str(&text)
+        .with_context(|| format!("{} isn't a template", file.display()))?;
+    if t.wants_cams() {
+        let cams = studio.find_cams(video, say)?;
+        t.place_cams(&cams);
+    }
+    t.checked().map_err(|e| anyhow!("the template: {e}"))
+}
+
 fn parse_box(text: &str, flag: &str) -> Result<[f64; 4]> {
     let n: Vec<f64> = text
         .split(',')
@@ -218,19 +240,28 @@ pub fn run(action: ClipsAction) -> Result<()> {
             cams,
             follow,
             rules,
+            template,
         } => {
             rules.apply(&mut opts)?;
             let video = video_path(&video)?;
-            let look = look_of(
-                &studio,
-                &video,
-                stream.as_deref(),
-                webcam.as_deref(),
-                cams.as_deref(),
-                follow.as_deref(),
-                &say,
-            )?;
-            let studio = studio.with_stream(look);
+            let template = match template {
+                Some(f) => Some(template_of(&studio, &video, &f, &say)?),
+                None => None,
+            };
+            let look = if template.is_some() {
+                None
+            } else {
+                look_of(
+                    &studio,
+                    &video,
+                    stream.as_deref(),
+                    webcam.as_deref(),
+                    cams.as_deref(),
+                    follow.as_deref(),
+                    &say,
+                )?
+            };
+            let studio = studio.with_stream(look).with_template(template);
             let out = out.unwrap_or_else(|| default_out(&video));
             if let Some(c) = count {
                 opts.count = c;

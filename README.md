@@ -222,7 +222,13 @@ for the first seconds and a two-second card to follow it at the end; never a fac
 picture in that banner. `--cams auto` has the LLM find the cameras on the players itself (a
 duel between two creators gets both faces side by side on top, a video without any keeps the
 usual look), kept in `<name>.cams.json`; boxes by hand go `--cams "0.02,0.7,0.2,0.25;0.78,0.7,0.2,0.25"`.
-Without `--stream`, nothing is added at the start or the end. A `<name>.chat.json` beside the video (`[{"t", "user", "text"}]`, the
+Without `--stream`, nothing is added at the start or the end.
+
+`--template look.json` draws the clip as drawn by hand instead (what Clipdeck's zoning makes):
+video zones cut from boxes of the source and placed anywhere on the 9:16 frame, pictures with
+their transparency, where the hook and the captions go and their colours, a zone for the chat's
+messages of the moment (from `<name>.chat.json`), a banner sliding in at the start, an end card,
+and a short sound at the start. See `crates/studio/src/template.rs` for every field. A `<name>.chat.json` beside the video (`[{"t", "user", "text"}]`, the
 chat replay) shows the LLM where the viewers reacted.
 
 What the LLM looks for is written in [`prompt.rs`](crates/studio/src/prompt.rs): something

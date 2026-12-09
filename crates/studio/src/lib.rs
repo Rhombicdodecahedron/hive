@@ -23,6 +23,7 @@ pub mod prompt;
 pub mod render;
 mod settings;
 mod studio;
+pub mod template;
 pub mod transcribe;
 pub mod words;
 

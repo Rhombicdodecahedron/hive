@@ -352,3 +352,121 @@ fn two_creators_cameras_go_on_top_and_nothing_is_added_at_the_end() {
         vec![[0.02, 0.65, 0.25, 0.3]]
     );
 }
+
+/// A picture with transparency, for the logo, the banner and the end card.
+fn picture(dir: &Path, name: &str, size: &str, colour: &str) -> PathBuf {
+    let path = dir.join(name);
+    let ok = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+        ])
+        .arg(format!("color=c={colour}@0.8:s={size},format=rgba"))
+        .args(["-frames:v", "1"])
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    path
+}
+
+#[test]
+fn a_clip_follows_its_template() {
+    if !ffmpeg() {
+        eprintln!("ffmpeg isn't installed: skipped");
+        return;
+    }
+    use hive_studio::template::{ChatZone, Intro, Outro, Sound, Template, Zone};
+    let dir = temp("template");
+    let src = video(&dir);
+    std::fs::write(
+        dir.join("source.chat.json"),
+        r#"[{"t": 6.0, "user": "kiki", "text": "MDR le saut"}, {"t": 9.0, "user": "zz", "text": "trop fort"}]"#,
+    )
+    .unwrap();
+    let zone = |name: &str, at: [f64; 4], source: Option<[f64; 4]>| Zone {
+        name: name.into(),
+        at,
+        source,
+        auto: false,
+        picture: None,
+        border: None,
+    };
+    let t = Template {
+        background: "#101418".into(),
+        zones: vec![
+            zone("game", [0.0, 0.32, 1.0, 0.68], None),
+            zone("cam", [0.0, 0.0, 0.5, 0.3], Some([0.7, 0.0, 0.3, 0.3])),
+            zone("guest", [0.5, 0.0, 0.5, 0.3], Some([0.0, 0.7, 0.3, 0.3])),
+            Zone {
+                picture: Some(picture(&dir, "logo.png", "300x120", "white")),
+                ..zone("logo", [0.68, 0.9, 0.3, 0.08], None)
+            },
+        ],
+        chat: Some(ChatZone {
+            at: [0.02, 0.62, 0.6, 0.15],
+            lines: 3,
+            size: 38,
+        }),
+        intro: Some(Intro {
+            picture: picture(&dir, "banner.png", "700x140", "0x9146FF"),
+            at: [0.05, 0.33, 0.7, 0.08],
+            seconds: 2.5,
+        }),
+        outro: Some(Outro {
+            picture: picture(&dir, "end.png", "1080x1920", "0x9146FF"),
+            seconds: 1.5,
+        }),
+        sound: Some(Sound {
+            play: "whoosh".into(),
+            volume: 0.6,
+        }),
+        ..Template::default()
+    }
+    .checked()
+    .unwrap();
+    let studio = Studio::new(dir.join("work"), None, None).with_template(Some(t));
+    let m = hive_studio::Moment {
+        segments: vec![hive_studio::Segment {
+            start: 5.0,
+            end: 15.0,
+        }],
+        hook: "Le saut le plus fou".into(),
+        caption: "#gta6".into(),
+        kind: String::new(),
+        why: String::new(),
+        score: 8.0,
+    };
+    let out = dir.join("clip.mp4");
+    let made = studio.make(&src, &[], &m, &out).unwrap();
+    assert!(
+        (made.seconds - 11.5).abs() < 0.6,
+        "the clip and its card: {}",
+        made.seconds
+    );
+    let frame = dir.join("frame.png");
+    let ok = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-ss",
+            "1.5",
+            "-i",
+        ])
+        .arg(&out)
+        .args(["-frames:v", "1"])
+        .arg(&frame)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok && frame.is_file());
+    println!("frame at {}", frame.display());
+}

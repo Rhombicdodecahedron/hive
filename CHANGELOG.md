@@ -3,6 +3,14 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.3.0 (2026-12-09)
+
+- A clip's look drawn by hand: `hive clips auto --template look.json` places video zones (a
+  webcam, a guest's camera, the game) taken from boxes of the source, pictures (a logo), the hook
+  and the captions with their style, the chat's messages of the moment, a banner sliding in at
+  the start, an end card and a short sound (`pop`, `whoosh`, `ding` or a file). Zones marked
+  `auto` get the cameras the LLM finds.
+
 ## 0.2.0 (2026-12-09)
 
 - The players' cameras on top of a clip: `hive clips auto --cams auto` lets the LLM find them,

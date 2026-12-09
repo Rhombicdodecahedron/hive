@@ -129,6 +129,8 @@ pub struct Layout {
     pub zoom: f64,
     /// The cameras on top (a stream, a duel between creators).
     pub stream: Option<Stream>,
+    /// A look drawn by hand: wins over `stream` and the usual look.
+    pub template: Option<crate::template::Template>,
 }
 
 impl Default for Layout {
@@ -145,6 +147,7 @@ impl Default for Layout {
             uppercase: true,
             zoom: 1.4,
             stream: None,
+            template: None,
         }
     }
 }
@@ -160,8 +163,12 @@ impl Layout {
         (self.height - self.band()) / 2
     }
 
-    /// Captions sit under the gameplay; on a stream's clip, low on the game under the webcam.
+    /// Captions sit under the gameplay; on a stream's clip, low on the game under the webcam;
+    /// with a template, where it puts them.
     fn caption_margin(&self) -> u32 {
+        if let Some(t) = &self.template {
+            return t.caption_margin(self);
+        }
         if self.stream.is_some() {
             return 330;
         }
@@ -309,6 +316,19 @@ pub fn ass_file(events: &[String], layout: &Layout) -> String {
     )
 }
 
+/// One input per part, joined with tiny audio fades so cuts don't click, ready for `concat`.
+pub fn parts(g: &mut String, segments: &[Segment]) {
+    for (k, s) in segments.iter().enumerate() {
+        g.push_str(&format!(
+            "[{k}:v]setpts=PTS-STARTPTS,fps=30[v{k}];[{k}:a]aresample=48000,asetpts=PTS-STARTPTS,afade=t=in:d=0.05,afade=t=out:st={:.2}:d=0.08[a{k}];",
+            (s.len() - 0.08).max(0.0)
+        ));
+    }
+    for k in 0..segments.len() {
+        g.push_str(&format!("[v{k}][a{k}]"));
+    }
+}
+
 /// The text files a stream's clip draws: the channel's address, the end card's line.
 pub struct StreamTexts<'a> {
     pub address: &'a Path,
@@ -328,15 +348,7 @@ pub fn filtergraph(
     let (w, h) = (layout.width, layout.height);
     let (band, top) = (layout.band(), layout.band_top());
     let mut g = String::new();
-    for (k, s) in segments.iter().enumerate() {
-        g.push_str(&format!(
-            "[{k}:v]setpts=PTS-STARTPTS,fps=30[v{k}];[{k}:a]aresample=48000,asetpts=PTS-STARTPTS,afade=t=in:d=0.05,afade=t=out:st={:.2}:d=0.08[a{k}];",
-            (s.len() - 0.08).max(0.0)
-        ));
-    }
-    for k in 0..segments.len() {
-        g.push_str(&format!("[v{k}][a{k}]"));
-    }
+    parts(&mut g, segments);
     if let Some(st) = &layout.stream {
         stream_graph(
             &mut g,

@@ -98,6 +98,12 @@ impl Studio {
         self
     }
 
+    /// A look drawn by hand (Clipdeck's zoning), over the usual one and a stream's.
+    pub fn with_template(mut self, template: Option<crate::template::Template>) -> Self {
+        self.layout.template = template;
+        self
+    }
+
     /// Once the moments are picked, each clip's parts transcribed again with `t`: a cheap
     /// first pass to find the moments, a better one only where it shows.
     pub fn with_clip_transcriber(mut self, t: Option<Box<dyn Transcriber>>) -> Self {
