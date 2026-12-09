@@ -413,15 +413,29 @@ fn a_clip_follows_its_template() {
             at: [0.02, 0.62, 0.6, 0.15],
             lines: 3,
             size: 38,
+            style: "bubbles".into(),
+            font: "inter".into(),
+        }),
+        captions: Some(hive_studio::template::CaptionStyle {
+            plate: Some("#FFE14D".into()),
+            plate_edge: Some("#111111".into()),
+            highlight: "#111111".into(),
+            tilt: -3.0,
+            pop: true,
+            font: "archivo".into(),
+            uppercase: false,
+            ..Default::default()
         }),
         intro: Some(Intro {
             picture: picture(&dir, "banner.png", "700x140", "0x9146FF"),
             at: [0.05, 0.33, 0.7, 0.08],
             seconds: 2.5,
+            motion: "rise".into(),
         }),
         outro: Some(Outro {
             picture: picture(&dir, "end.png", "1080x1920", "0x9146FF"),
             seconds: 1.5,
+            fade: true,
         }),
         sound: Some(Sound {
             play: "whoosh".into(),
@@ -444,7 +458,16 @@ fn a_clip_follows_its_template() {
         score: 8.0,
     };
     let out = dir.join("clip.mp4");
-    let made = studio.make(&src, &[], &m, &out).unwrap();
+    let said = ["il", "a", "sauté", "par", "dessus"]
+        .iter()
+        .enumerate()
+        .map(|(i, w)| hive_studio::Word {
+            w: (*w).into(),
+            s: 5.8 + i as f64 * 0.35,
+            e: 6.1 + i as f64 * 0.35,
+        })
+        .collect::<Vec<_>>();
+    let made = studio.make(&src, &said, &m, &out).unwrap();
     assert!(
         (made.seconds - 11.5).abs() < 0.6,
         "the clip and its card: {}",

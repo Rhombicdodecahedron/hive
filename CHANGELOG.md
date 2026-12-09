@@ -3,6 +3,19 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.4.0 (2026-12-09)
+
+- Posting: when TikTok asks, once Post is tapped, to confirm posting to everyone, hive confirms
+  (it used to wait on that dialog and report that TikTok stayed on the post screen). Only a
+  question naming everyone or public counts; a draft never gets there.
+- Templates get styles: Inter and Archivo Black ship with hive next to Poppins, for the hook,
+  the captions and the chat. The word being said can sit on a coloured plate, with a thick
+  edge, turned a little, and come in a bit bigger (`captions.plate`, `plate_edge`, `tilt`,
+  `pop`). The chat looks like Twitch's (names in colour) or like bubbles with a coloured
+  initial, an edge and a hard shadow (`chat.style`); messages come in from below and slide up.
+  The banner can rise into place (`intro.motion = "rise"`) and the end card fade in
+  (`outro.fade`).
+
 ## 0.3.1 (2026-12-09)
 
 - A template's chat scrolls like a real one: each message comes in on the bottom row and the

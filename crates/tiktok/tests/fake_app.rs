@@ -45,6 +45,9 @@ struct FakeTikTok {
     popup: bool,
     /// TikTok asking what to do with a post left half made: "Save draft" or "Discard".
     draft_prompt: bool,
+    /// Post asks "Post to everyone?" first, with Confirm and Cancel; the dialog showing.
+    post_confirm: bool,
+    confirm_dialog: bool,
     drafts: u32,
     discarded: bool,
     /// The hashtag suggestions TikTok lists while the description ends on a #tag.
@@ -91,6 +94,8 @@ impl FakeTikTok {
             posted: false,
             popup: false,
             draft_prompt: false,
+            post_confirm: false,
+            confirm_dialog: false,
             drafts: 0,
             discarded: false,
             suggestions: false,
@@ -163,6 +168,16 @@ impl Ui for FakeTikTok {
                 ids(&["save_draft"])
             } else if s.contains("Discard") {
                 ids(&["discard"])
+            } else {
+                vec![]
+            });
+        }
+        if self.confirm_dialog {
+            // a dialog: what's under it isn't in the hierarchy
+            return Ok(if s.contains("everyone|public") {
+                ids(&["confirm_question"])
+            } else if s.contains("(confirm|") {
+                ids(&["confirm"])
             } else {
                 vec![]
             });
@@ -362,7 +377,9 @@ impl Ui for FakeTikTok {
             "editor_next" => self.screen = Posting,
             "vis_row" => self.sheet = true,
             "vis:Friends" => self.visibility = "Friends".into(),
-            "post" => {
+            "post" if self.post_confirm => self.confirm_dialog = true,
+            "post" | "confirm" => {
+                self.confirm_dialog = false;
                 self.posted = true;
                 self.screen = Done;
             }
@@ -888,4 +905,41 @@ fn reads_the_accounts_own_videos_newest_first() {
         .read_own_posts(&h, 2)
         .unwrap();
     assert_eq!(two.len(), 2);
+}
+
+#[test]
+fn tiktok_asking_to_post_to_everyone_is_confirmed() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.post_confirm = true;
+    let dev = device();
+    let mut said = Vec::new();
+    let mut say = |s: &str| said.push(s.to_owned());
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&video("pixelheist"))
+        .unwrap();
+    assert!(report.posted && ui.posted, "{report:?}");
+    assert!(
+        said.iter()
+            .any(|s| s.contains("confirm posting to everyone")),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_draft_never_meets_the_question() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.post_confirm = true;
+    let dev = device();
+    let mut say = |_: &str| {};
+    let mut p = video("pixelheist");
+    p.draft = true;
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&p)
+        .unwrap();
+    assert!(
+        !report.posted && !ui.posted && !ui.confirm_dialog,
+        "{report:?}"
+    );
 }

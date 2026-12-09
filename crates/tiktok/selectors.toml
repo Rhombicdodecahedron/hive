@@ -119,6 +119,11 @@ caption = [
 visibility_row = 'new UiSelector().textMatches("(Everyone|Friends|Only you) can view this post")'
 visibility_sheet = 'new UiSelector().text("Who can view this post")'
 visibility_names = ["Everyone", "Friends", "Only you"]
+# Once Post is tapped, TikTok can ask to confirm posting to everyone ("Post to everyone?",
+# Confirm): that is what Post asked for, so it's confirmed. Only a question (a "?") naming
+# everyone or public counts, never the "Everyone can view this post" row.
+confirm_asks = 'new UiSelector().textMatches("(?is).*(everyone|public|tout le monde).*[?].*")'
+confirm = 'new UiSelector().textMatches("(?i)(confirm|confirmer|post now|continue)")'
 
 [obstacles]
 # Popups that cover the screen, closed with the button that changes nothing (exact words only:

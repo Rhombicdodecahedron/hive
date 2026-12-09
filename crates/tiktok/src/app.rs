@@ -86,6 +86,11 @@ pub struct PostScreen {
     pub visibility_row: String,
     pub visibility_sheet: String,
     pub visibility_names: [String; 3],
+    /// TikTok asking, after Post, to confirm posting to everyone; and its Confirm button.
+    #[serde(default)]
+    pub confirm_asks: String,
+    #[serde(default)]
+    pub confirm: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

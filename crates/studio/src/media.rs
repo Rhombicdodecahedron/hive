@@ -14,6 +14,38 @@ use crate::{Error, Result};
 const FONT: &[u8] = include_bytes!("../fonts/Poppins-ExtraBold.ttf");
 pub const FONT_FAMILY: &str = "Poppins ExtraBold";
 
+/// The faces a template picks from (`font`: "poppins", "inter", "archivo"), all under the SIL
+/// Open Font License, Latin only to keep the binary small: file, family as libass knows it.
+const FONTS: [(&str, &str, &[u8]); 4] = [
+    ("Poppins-ExtraBold.ttf", FONT_FAMILY, FONT),
+    (
+        "Inter-ExtraBold.ttf",
+        "Inter ExtraBold",
+        include_bytes!("../fonts/Inter-ExtraBold.ttf"),
+    ),
+    (
+        "Inter-SemiBold.ttf",
+        "Inter SemiBold",
+        include_bytes!("../fonts/Inter-SemiBold.ttf"),
+    ),
+    (
+        "ArchivoBlack-Regular.ttf",
+        "Archivo Black",
+        include_bytes!("../fonts/ArchivoBlack-Regular.ttf"),
+    ),
+];
+
+/// A template's font name: its file and its family. Anything else: Poppins.
+pub fn face(name: &str) -> (&'static str, &'static str) {
+    let i = match name {
+        "inter" => 1,
+        "inter-semibold" => 2,
+        "archivo" => 3,
+        _ => 0,
+    };
+    (FONTS[i].0, FONTS[i].1)
+}
+
 pub struct Media {
     ffmpeg: String,
     ffprobe: String,
@@ -57,15 +89,17 @@ impl Media {
         Ok(self.work_dir()?.join(name))
     }
 
-    /// The font file, written once into the work folder.
+    /// The font files, written once into the work folder; the path of Poppins, the usual one.
     pub fn font(&self) -> Result<PathBuf> {
         let dir = self.work_dir()?.join("fonts");
-        let path = dir.join("Poppins-ExtraBold.ttf");
-        if fs::metadata(&path).map(|m| m.len()).ok() != Some(FONT.len() as u64) {
-            fs::create_dir_all(&dir).map_err(|e| Error::write(&dir, e))?;
-            fs::write(&path, FONT).map_err(|e| Error::write(&path, e))?;
+        for (file, _, bytes) in FONTS {
+            let path = dir.join(file);
+            if fs::metadata(&path).map(|m| m.len()).ok() != Some(bytes.len() as u64) {
+                fs::create_dir_all(&dir).map_err(|e| Error::write(&dir, e))?;
+                fs::write(&path, bytes).map_err(|e| Error::write(&path, e))?;
+            }
         }
-        Ok(path)
+        Ok(dir.join(FONTS[0].0))
     }
 
     /// Seconds.
@@ -281,19 +315,24 @@ impl Media {
         });
         let graph = match &layout.template {
             Some(t) => {
-                // the chat's messages of the moment, when the template has a place for them
-                let mut chat_files = Vec::new();
-                if t.chat.is_some() {
-                    let chat = crate::chat::load(video).unwrap_or_default();
-                    for (i, m) in crate::template::shown_messages(&chat, segments)
-                        .into_iter()
-                        .enumerate()
-                    {
-                        let p = work.join(format!("chat{i}.txt"));
-                        fs::write(&p, &m.text).map_err(|e| Error::write(&p, e))?;
-                        chat_files.push((m.t, p));
+                // the captions and the chat's messages of the moment, in the template's style
+                let chat = if t.chat.is_some() {
+                    crate::template::shown_messages(
+                        &crate::chat::load(video).unwrap_or_default(),
+                        segments,
+                    )
+                } else {
+                    Vec::new()
+                };
+                let steps = render::caption_steps(words, segments, layout);
+                let styled = work.join("template.ass");
+                let subs = match crate::template::ass(t, layout, &steps, &chat) {
+                    Some(text) => {
+                        fs::write(&styled, text).map_err(|e| Error::write(&styled, e))?;
+                        Some(styled.as_path())
                     }
-                }
+                    None => None,
+                };
                 let mut g = String::new();
                 render::parts(&mut g, segments);
                 g.push_str(&format!("concat=n={}:v=1:a=1[vc][ac];", segments.len()));
@@ -305,8 +344,7 @@ impl Media {
                     length,
                     &hook_files,
                     subs,
-                    &font,
-                    &chat_files,
+                    font.parent().unwrap_or(Path::new(".")),
                 );
                 g
             }

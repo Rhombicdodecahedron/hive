@@ -224,7 +224,7 @@ pub fn hook_lines(hook: &str, layout: &Layout) -> Vec<String> {
     lines
 }
 
-fn ass_time(t: f64) -> String {
+pub fn ass_time(t: f64) -> String {
     let t = t.max(0.0);
     let cs = (t * 100.0).round() as u64;
     format!(
@@ -239,7 +239,33 @@ fn ass_time(t: f64) -> String {
 /// One ASS event per word: the line grows as each word is said, the current one in colour,
 /// and goes as soon as the voice stops. Times are in the clip (parts back to back).
 pub fn captions(words: &[Word], segments: &[Segment], layout: &Layout) -> Vec<String> {
-    let mut events = Vec::new();
+    caption_steps(words, segments, layout)
+        .into_iter()
+        .map(|s| {
+            let mut said = s.words;
+            if let Some(last) = said.last_mut() {
+                *last = format!("{{\\c{}}}{last}", layout.highlight);
+            }
+            format!(
+                "Dialogue: 0,{},{},Cap,,0,0,0,,{}",
+                ass_time(s.t0),
+                ass_time(s.t1),
+                said.join(" ")
+            )
+        })
+        .collect()
+}
+
+/// The words on screen from `t0` to `t1` (clip time), ready for ASS: the last is being said.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    pub t0: f64,
+    pub t1: f64,
+    pub words: Vec<String>,
+}
+
+pub fn caption_steps(words: &[Word], segments: &[Segment], layout: &Layout) -> Vec<Step> {
+    let mut steps = Vec::new();
     let mut offset = 0.0;
     for seg in segments {
         let ws: Vec<&Word> = words
@@ -271,7 +297,7 @@ pub fn captions(words: &[Word], segments: &[Segment], layout: &Layout) -> Vec<St
                 if t1 <= t0 {
                     continue;
                 }
-                let mut said: Vec<String> = chunk[..=i]
+                let said: Vec<String> = chunk[..=i]
                     .iter()
                     .map(|x| {
                         let t = ass_escape(&x.w);
@@ -282,20 +308,16 @@ pub fn captions(words: &[Word], segments: &[Segment], layout: &Layout) -> Vec<St
                         }
                     })
                     .collect();
-                if let Some(last) = said.last_mut() {
-                    *last = format!("{{\\c{}}}{last}", layout.highlight);
-                }
-                events.push(format!(
-                    "Dialogue: 0,{},{},Cap,,0,0,0,,{}",
-                    ass_time(t0 - seg.start + offset),
-                    ass_time(t1 - seg.start + offset),
-                    said.join(" ")
-                ));
+                steps.push(Step {
+                    t0: t0 - seg.start + offset,
+                    t1: t1 - seg.start + offset,
+                    words: said,
+                });
             }
         }
         offset += seg.len();
     }
-    events
+    steps
 }
 
 fn ass_escape(text: &str) -> String {

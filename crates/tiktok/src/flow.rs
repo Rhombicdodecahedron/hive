@@ -258,6 +258,44 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         Ok(true)
     }
 
+    /// Once Post is tapped: the post screen goes away. TikTok may first ask to confirm posting to
+    /// everyone, which Post asked for: confirmed (twice at most, a dialog that comes back isn't
+    /// that question).
+    fn posted_after(&mut self, post: &str, timeout: f64) -> Result<bool> {
+        let deadline = Instant::now() + App::secs(timeout);
+        let (asks, confirm) = (
+            self.app.post_screen.confirm_asks.clone(),
+            self.app.post_screen.confirm.clone(),
+        );
+        let mut confirmed = 0;
+        loop {
+            self.cancel.check()?;
+            if self.ui.find_all(&sel(post), None)?.is_empty()
+                && (asks.is_empty() || self.ui.find_all(&sel(&asks), None)?.is_empty())
+            {
+                return Ok(true);
+            }
+            if confirmed < 2 && !asks.is_empty() && !confirm.is_empty() {
+                let question = self.ui.find_all(&sel(&asks), None)?.into_iter().next();
+                let button = self.ui.find_all(&sel(&confirm), None)?.into_iter().next();
+                if let (Some(q), Some(b)) = (question, button) {
+                    let what = self.ui.text(&q).unwrap_or_default();
+                    (self.say)(&format!(
+                        "TikTok asked to confirm posting to everyone (\"{}\"): confirmed",
+                        what.trim()
+                    ));
+                    self.tap(&b)?;
+                    confirmed += 1;
+                    continue;
+                }
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            thread::sleep(POLL);
+        }
+    }
+
     // --- the app and its account ------------------------------------------------------------
 
     /// Open TikTok (or bring it to the front).
@@ -1300,7 +1338,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             return Ok(());
         };
         self.tap(&button)?;
-        if self.gone(&post, t.posted)? {
+        if self.posted_after(&post, t.posted)? {
             report.posted = true;
         } else {
             report

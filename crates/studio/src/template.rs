@@ -59,6 +59,8 @@ pub struct HookStyle {
     pub color: String,
     pub box_color: String,
     pub show: bool,
+    /// "poppins", "inter" or "archivo".
+    pub font: String,
 }
 
 impl Default for HookStyle {
@@ -69,6 +71,7 @@ impl Default for HookStyle {
             color: "#000000".into(),
             box_color: "#FFFFFF".into(),
             show: true,
+            font: String::new(),
         }
     }
 }
@@ -83,6 +86,15 @@ pub struct CaptionStyle {
     pub highlight: String,
     pub uppercase: bool,
     pub show: bool,
+    pub font: String,
+    /// A plate behind the word being said, in this colour; the word is then `highlight`.
+    pub plate: Option<String>,
+    /// A thick edge around the plate (a sticker).
+    pub plate_edge: Option<String>,
+    /// The word being said turned by this many degrees.
+    pub tilt: f64,
+    /// The word being said comes in a little bigger and settles.
+    pub pop: bool,
 }
 
 impl Default for CaptionStyle {
@@ -93,6 +105,11 @@ impl Default for CaptionStyle {
             highlight: "#FFD60A".into(),
             uppercase: true,
             show: true,
+            font: String::new(),
+            plate: None,
+            plate_edge: None,
+            tilt: 0.0,
+            pop: false,
         }
     }
 }
@@ -105,6 +122,13 @@ pub struct ChatZone {
     pub lines: usize,
     #[serde(default = "chat_size")]
     pub size: u32,
+    /// "plain" (a dark box), "twitch" (names in colour, no box) or "bubbles" (white bubbles
+    /// with a coloured initial, a thick edge and a hard shadow).
+    #[serde(default)]
+    pub style: String,
+    /// The messages' font; the names are bold.
+    #[serde(default)]
+    pub font: String,
 }
 
 fn four() -> usize {
@@ -121,6 +145,9 @@ pub struct Intro {
     pub at: Rect,
     #[serde(default = "intro_seconds")]
     pub seconds: f64,
+    /// "slide" in from the left (the default) or "rise": fades in moving up a little.
+    #[serde(default)]
+    pub motion: String,
 }
 
 fn intro_seconds() -> f64 {
@@ -133,6 +160,9 @@ pub struct Outro {
     pub picture: PathBuf,
     #[serde(default = "outro_seconds")]
     pub seconds: f64,
+    /// Fades in rather than cutting in.
+    #[serde(default)]
+    pub fade: bool,
 }
 
 fn outro_seconds() -> f64 {
@@ -156,6 +186,7 @@ fn volume() -> f64 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShownMessage {
     pub t: f64,
+    pub user: String,
     pub text: String,
 }
 
@@ -295,8 +326,7 @@ pub fn graph(
     length: f64,
     hook_files: &[impl AsRef<Path>],
     subtitles: Option<&Path>,
-    font: &Path,
-    chat_files: &[(f64, PathBuf)],
+    fonts: &Path,
 ) {
     let (w, h) = (layout.width, layout.height);
     let videos: Vec<&Zone> = t.zones.iter().filter(|z| z.picture.is_none()).collect();
@@ -381,22 +411,35 @@ pub fn graph(
         let [x, y, iw, ih] = i.at;
         let (x, y) = (px(x, w), px(y, h));
         let s = i.seconds.clamp(0.8, 8.0);
-        // in from the left for 0.35 s, out to the left in the last 0.35 s
-        g.push_str(&format!(
+        if i.motion == "rise" {
+            // fades in while moving up a little, eased; fades out at the end
+            g.push_str(&format!(
+                "movie='{}',format=rgba,scale={}:{}:force_original_aspect_ratio=decrease,loop=loop=-1:size=1,setpts=N/30/TB,trim=duration={s:.2},\
+                 fade=t=in:st=0:d=0.3:alpha=1,fade=t=out:st={out:.2}:d=0.3:alpha=1[intro];\
+                 [{last}][intro]overlay=x={x}:y='{y}+48*pow(max(0,1-t/0.35),3)':eof_action=pass[li];",
+                escape_path(&i.picture),
+                px(iw, w).max(2),
+                px(ih, h).max(2),
+                out = s - 0.3,
+            ));
+        } else {
+            // in from the left for 0.35 s, out to the left in the last 0.35 s
+            g.push_str(&format!(
             "movie='{}',format=rgba,scale={}:{}:force_original_aspect_ratio=decrease[intro];\
              [{last}][intro]overlay=x='if(lt(t,0.35),-overlay_w+({x}+overlay_w)*t/0.35,if(gt(t,{out:.2}),{x}-({x}+overlay_w)*(t-{out:.2})/0.35,{x}))':y={y}:eof_action=repeat:enable='lt(t,{s:.2})'[li];",
             escape_path(&i.picture),
             px(iw, w).max(2),
             px(ih, h).max(2),
-            out = s - 0.35,
-        ));
+                out = s - 0.35,
+            ));
+        }
         last = "li".to_owned();
     }
     g.push_str(&format!("[{last}]null"));
 
-    let fonts_dir = escape_path(font.parent().unwrap_or(Path::new(".")));
-    let font_e = escape_path(font);
+    let fonts_dir = escape_path(fonts);
     let hs = t.hook.clone().unwrap_or_default();
+    let font_e = escape_path(&fonts.join(crate::media::face(&hs.font).0));
     if hs.show {
         let top = px(hs.y.clamp(0.0, 0.95), h);
         let line = hs.size * 155 / 100;
@@ -411,33 +454,26 @@ pub fn graph(
             ));
         }
     }
-    if let (Some(ass), true) = (subtitles, t.captions.as_ref().is_none_or(|c| c.show)) {
+    // the captions and the chat, written by `ass`
+    if let Some(ass) = subtitles {
         g.push_str(&format!(
             ",subtitles='{}':fontsdir='{fonts_dir}'",
             escape_path(ass)
         ));
     }
-    if let Some(c) = &t.chat {
-        let [x, y, _, ch] = c.at;
-        let lines = c.lines.clamp(1, 8) as u32;
-        let step = px(ch, h) / lines;
-        let times: Vec<f64> = chat_files.iter().map(|(at, _)| *at).collect();
-        for (k, (_, file)) in chat_files.iter().enumerate() {
-            for (from, to, above) in chat_rows(&times, k, lines as usize) {
-                g.push_str(&format!(
-                    ",drawtext=fontfile='{font_e}':textfile='{}':fontsize={}:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=12:x={}:y={}:enable='between(t,{from:.2},{to:.2})'",
-                    escape_path(file),
-                    c.size,
-                    px(x, w) + 12,
-                    px(y, h) + (lines - 1 - above as u32) * step,
-                ));
-            }
-        }
-    }
     let end = t.outro_seconds();
     if let Some(o) = &t.outro {
+        // a fade needs frames: the picture is looped over the clip and the card
+        let fade = if o.fade {
+            format!(
+                ",loop=loop=-1:size=1,setpts=N/30/TB,trim=duration={:.2},fade=t=in:st={length:.2}:d=0.35:alpha=1",
+                length + end + 0.5
+            )
+        } else {
+            String::new()
+        };
         g.push_str(&format!(
-            ",tpad=stop_mode=clone:stop_duration={end:.2}[pre];movie='{}',format=rgba,scale={w}:{h}:force_original_aspect_ratio=decrease[outro];\
+            ",tpad=stop_mode=clone:stop_duration={end:.2}[pre];movie='{}',format=rgba,scale={w}:{h}:force_original_aspect_ratio=decrease{fade}[outro];\
              [pre][outro]overlay=(W-w)/2:(H-h)/2:eof_action=repeat:enable='gte(t,{length:.2})'",
             escape_path(&o.picture)
         ));
@@ -489,6 +525,293 @@ fn chat_rows(times: &[f64], k: usize, lines: usize) -> Vec<(f64, f64, usize)> {
     out
 }
 
+/// A colour for ASS styles, with its transparency (00 opaque, FF clear): &HAABBGGRR.
+fn style_colour(c: &str, alpha: u8) -> Option<String> {
+    let c = c.trim().trim_start_matches('#');
+    if c.len() != 6 || !c.chars().all(|x| x.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("&H{alpha:02X}{}{}{}", &c[4..6], &c[2..4], &c[0..2]).to_uppercase())
+}
+
+/// The name colours of the chat, as Twitch picks them, and brighter ones for bubbles' initials.
+const NAMES: [&str; 8] = [
+    "#FF7F50", "#1E90FF", "#00E676", "#FF69B4", "#B2FF59", "#FFB300", "#40C4FF", "#E040FB",
+];
+
+fn name_colour(user: &str) -> &'static str {
+    let h = user
+        .bytes()
+        .fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+    NAMES[h as usize % NAMES.len()]
+}
+
+fn chat_escape(text: &str) -> String {
+    text.replace(['{', '}', '\\'], "").replace('\n', " ")
+}
+
+/// The template's captions and chat as one ASS file, or None when it would be empty.
+pub fn ass(
+    t: &Template,
+    layout: &Layout,
+    steps: &[crate::render::Step],
+    chat: &[ShownMessage],
+) -> Option<String> {
+    use crate::media::face;
+    use crate::render::ass_time;
+    let (w, h) = (layout.width, layout.height);
+    let mut styles = Vec::new();
+    let mut events = Vec::new();
+    let style = |name: &str,
+                 font: &str,
+                 size: u32,
+                 primary: &str,
+                 outline: &str,
+                 back: &str,
+                 border: u8,
+                 out: u32,
+                 shadow: u32,
+                 align: u8,
+                 margin: u32| {
+        format!(
+            "Style: {name},{font},{size},{primary},{primary},{outline},{back},0,0,0,0,100,100,1,0,{border},{out},{shadow},{align},60,60,{margin},1"
+        )
+    };
+
+    if let Some(c) = t.captions.as_ref().filter(|c| c.show && !steps.is_empty()) {
+        let fam = face(&c.font).1;
+        let size = c.size.clamp(20, 160);
+        let margin = t.caption_margin(layout);
+        let word = style_colour(&c.highlight, 0).unwrap_or_else(|| "&H000AD6FF".into());
+        let edge = (size / 11).max(3);
+        styles.push(style(
+            "Cap",
+            fam,
+            size,
+            "&H00FFFFFF",
+            "&H00000000",
+            "&H64000000",
+            1,
+            edge,
+            0,
+            2,
+            margin,
+        ));
+        let plate = c.plate.as_deref().and_then(|p| style_colour(p, 0));
+        let pad = (size / 7).max(6);
+        if let Some(p) = &plate {
+            styles.push(style("Plate", fam, size, &word, p, p, 3, pad, 0, 2, margin));
+            if let Some(e) = c.plate_edge.as_deref().and_then(|e| style_colour(e, 0)) {
+                styles.push(style(
+                    "Edge",
+                    fam,
+                    size,
+                    "&HFF000000",
+                    &e,
+                    &e,
+                    3,
+                    pad + edge.max(5),
+                    0,
+                    2,
+                    margin,
+                ));
+            }
+        }
+        let mut now = String::new();
+        if c.pop {
+            now.push_str("\\fscx116\\fscy116\\t(0,140,\\fscx100\\fscy100)");
+        }
+        if c.tilt.abs() > 0.1 {
+            now.push_str(&format!("\\frz{:.1}", c.tilt.clamp(-12.0, 12.0)));
+        }
+        for st in steps {
+            let Some((cur, before)) = st.words.split_last() else {
+                continue;
+            };
+            let before = if before.is_empty() {
+                String::new()
+            } else {
+                format!("{} ", before.join(" "))
+            };
+            let (t0, t1) = (ass_time(st.t0), ass_time(st.t1));
+            match &plate {
+                None => events.push(format!(
+                    "Dialogue: 0,{t0},{t1},Cap,,0,0,0,,{before}{{\\c{}{now}}}{cur}",
+                    ass_colour(&c.highlight).unwrap_or_else(|| "&H0AD6FF&".into())
+                )),
+                Some(_) => {
+                    // the line as usual with the word hidden, its plate on top: the same text in
+                    // every layer keeps them aligned
+                    events.push(format!(
+                        "Dialogue: 0,{t0},{t1},Cap,,0,0,0,,{before}{{\\alpha&HFF&{now}}}{cur}"
+                    ));
+                    let hidden = "{\\1a&HFF&\\3a&HFF&}";
+                    if styles.iter().any(|s| s.starts_with("Style: Edge,")) {
+                        events.push(format!("Dialogue: 1,{t0},{t1},Edge,,0,0,0,,{hidden}{before}{{\\1a&HFF&\\3a&H00&{now}}}{cur}"));
+                    }
+                    events.push(format!("Dialogue: 2,{t0},{t1},Plate,,0,0,0,,{hidden}{before}{{\\1a&H00&\\3a&H00&{now}}}{cur}"));
+                }
+            }
+        }
+    }
+
+    if let Some(z) = t.chat.as_ref().filter(|_| !chat.is_empty()) {
+        let size = z.size.clamp(20, 90);
+        let lines = z.lines.clamp(1, 8);
+        let [x, y, _, ch] = z.at;
+        let step = f64::from(px(ch, h)) / lines as f64;
+        let x0 = px(x, w) + 12;
+        let row = |above: usize| {
+            f64::from(px(y, h))
+                + (lines - 1 - above) as f64 * step
+                + (step - f64::from(size) * 1.25) / 2.0
+        };
+        let msg = face(if z.font.is_empty() {
+            "inter-semibold"
+        } else {
+            &z.font
+        })
+        .1;
+        let bold = face("inter").1;
+        let pad = (size / 4).max(6);
+        match z.style.as_str() {
+            "twitch" => styles.push(style(
+                "Chat",
+                msg,
+                size,
+                "&H00FFFFFF",
+                "&H50000000",
+                "&H90000000",
+                1,
+                3,
+                2,
+                7,
+                0,
+            )),
+            "bubbles" => {
+                styles.push(style(
+                    "Chat",
+                    msg,
+                    size,
+                    "&H00111111",
+                    "&H00FFFFFF",
+                    "&H00FFFFFF",
+                    3,
+                    pad,
+                    0,
+                    7,
+                    0,
+                ));
+                styles.push(style(
+                    "ChatEdge",
+                    msg,
+                    size,
+                    "&HFF000000",
+                    "&H00111111",
+                    "&H00111111",
+                    3,
+                    pad + 4,
+                    0,
+                    7,
+                    0,
+                ));
+            }
+            _ => styles.push(style(
+                "Chat",
+                msg,
+                size,
+                "&H00FFFFFF",
+                "&H70000000",
+                "&H70000000",
+                3,
+                pad,
+                0,
+                7,
+                0,
+            )),
+        }
+        let times: Vec<f64> = chat.iter().map(|m| m.t).collect();
+        for (k, m) in chat.iter().enumerate() {
+            let user = chat_escape(&m.user);
+            let text = chat_escape(&m.text);
+            let colour = name_colour(&m.user);
+            let line = match z.style.as_str() {
+                "twitch" => format!(
+                    "{{\\fn{bold}\\c{}}}{user}{{\\c&HFFFFFF&}}: {{\\fn{msg}}}{text}",
+                    ass_colour(colour).unwrap_or_default()
+                ),
+                "bubbles" => {
+                    let initial: String = user
+                        .chars()
+                        .next()
+                        .map(|c| c.to_uppercase().collect())
+                        .unwrap_or_else(|| "?".into());
+                    format!(
+                        "{{\\fn{bold}\\3c{}\\1c&H111111&}} {initial} {{\\fn{msg}\\3c&HFFFFFF&\\1c&H111111&}} {text}",
+                        ass_colour(colour).unwrap_or_default()
+                    )
+                }
+                _ => format!("{user} : {text}"),
+            };
+            // the bubbles' edge: the same runs in the same fonts, so the boxes line up
+            let edge = (z.style == "bubbles").then(|| {
+                let initial: String = user
+                    .chars()
+                    .next()
+                    .map(|c| c.to_uppercase().collect())
+                    .unwrap_or_else(|| "?".into());
+                format!("{{\\fn{bold}}} {initial} {{\\fn{msg}}} {text}")
+            });
+            let rows = chat_rows(&times, k, lines);
+            for (i, (from, to, above)) in rows.iter().enumerate() {
+                let y1 = row(*above);
+                let first = i == 0;
+                let fade_out = if i + 1 == rows.len() { 220 } else { 0 };
+                let (y0, fade_in, grow) = if first {
+                    (
+                        y1 + step * 0.45,
+                        160,
+                        "\\fscx88\\fscy88\\t(0,160,\\fscx100\\fscy100)",
+                    )
+                } else {
+                    (row(above - 1), 0, "")
+                };
+                let anim = format!(
+                    "\\move({x0},{y0:.0},{x0},{y1:.0},0,160)\\fad({fade_in},{fade_out}){grow}"
+                );
+                let (a, b) = (ass_time(*from), ass_time(*to));
+                if let Some(edge) = &edge {
+                    // a thick edge, and the same block shifted down right: a hard shadow
+                    for d in [7.0, 0.0] {
+                        let shifted = format!(
+                            "\\move({:.0},{:.0},{:.0},{:.0},0,160)\\fad({fade_in},{fade_out}){grow}",
+                            f64::from(x0) + d,
+                            y0 + d,
+                            f64::from(x0) + d,
+                            y1 + d
+                        );
+                        events.push(format!(
+                            "Dialogue: 3,{a},{b},ChatEdge,,0,0,0,,{{{shifted}}}{edge}"
+                        ));
+                    }
+                }
+                events.push(format!("Dialogue: 4,{a},{b},Chat,,0,0,0,,{{{anim}}}{line}"));
+            }
+        }
+    }
+
+    if events.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nWrapStyle: 2\n\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+         {}\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n{}\n",
+        styles.join("\n"),
+        events.join("\n")
+    ))
+}
+
 pub fn shown_messages(chat: &[crate::chat::Message], segments: &[Segment]) -> Vec<ShownMessage> {
     let mut out: Vec<ShownMessage> = Vec::new();
     let mut offset = 0.0;
@@ -510,7 +833,8 @@ pub fn shown_messages(chat: &[crate::chat::Message], segments: &[Segment]) -> Ve
             }
             out.push(ShownMessage {
                 t,
-                text: format!("{} : {text}", m.user),
+                user: m.user.trim().to_owned(),
+                text: text.to_owned(),
             });
             if out.len() == 10 {
                 return out;
@@ -617,8 +941,7 @@ mod tests {
             12.0,
             &["/tmp/h0.txt"],
             None,
-            Path::new("/tmp/f.ttf"),
-            &[],
+            Path::new("/tmp/fonts"),
         );
         assert!(g.contains("color=c=0x101418:s=1080x1920"), "{g}");
         assert!(
@@ -633,6 +956,68 @@ mod tests {
         assert!(g.contains("drawbox=x=0:y=0:w=iw:h=ih:color=0x9146FF"));
         assert!(g.contains("sine=f=880") && g.contains("amix=inputs=2"));
         assert!(g.ends_with("[aout]"));
+        assert!(g.contains("fontfile='/tmp/fonts/Poppins-ExtraBold.ttf'"));
+    }
+
+    #[test]
+    fn the_word_said_gets_its_plate_and_the_chat_its_bubbles() {
+        let t = Template {
+            captions: Some(CaptionStyle {
+                plate: Some("#FFE14D".into()),
+                plate_edge: Some("#111111".into()),
+                highlight: "#111111".into(),
+                tilt: -3.0,
+                pop: true,
+                font: "archivo".into(),
+                ..CaptionStyle::default()
+            }),
+            chat: Some(ChatZone {
+                at: [0.04, 0.6, 0.6, 0.16],
+                lines: 3,
+                size: 40,
+                style: "bubbles".into(),
+                font: "inter".into(),
+            }),
+            ..Template::default()
+        };
+        let steps = vec![crate::render::Step {
+            t0: 1.0,
+            t1: 1.4,
+            words: vec!["il".into(), "a".into(), "sauté".into()],
+        }];
+        let chat = vec![
+            ShownMessage {
+                t: 1.0,
+                user: "kiki".into(),
+                text: "MDR {le} saut".into(),
+            },
+            ShownMessage {
+                t: 2.0,
+                user: "zz".into(),
+                text: "trop fort".into(),
+            },
+        ];
+        let a = ass(&t, &Layout::default(), &steps, &chat).unwrap();
+        assert!(a.contains("Style: Cap,Archivo Black,76,"), "{a}");
+        assert!(
+            a.contains("Style: Plate,Archivo Black,76,&H00111111,&H00111111,&H004DE1FF"),
+            "{a}"
+        );
+        assert!(
+            a.contains("Dialogue: 0,0:00:01.00,0:00:01.40,Cap,,0,0,0,,il a {\\alpha&HFF&\\fscx116"),
+            "{a}"
+        );
+        assert!(a.contains("Dialogue: 2,0:00:01.00,0:00:01.40,Plate,,0,0,0,,{\\1a&HFF&\\3a&HFF&}il a {\\1a&H00&\\3a&H00&"), "{a}");
+        assert!(a.contains("\\frz-3.0}sauté"), "{a}");
+        // the first message: in on the bottom row, then pushed up by the second
+        assert_eq!(a.matches(",Chat,,").count(), 3, "{a}");
+        assert_eq!(a.matches(",ChatEdge,,").count(), 6, "{a}");
+        assert!(
+            a.contains(" K {\\fnInter SemiBold") || a.contains(" K {\\fnInter ExtraBold"),
+            "{a}"
+        );
+        assert!(!a.contains("{le}"), "no override from a message: {a}");
+        assert!(ass(&Template::default(), &Layout::default(), &[], &[]).is_none());
     }
 
     #[test]
@@ -657,7 +1042,7 @@ mod tests {
         }];
         let shown = shown_messages(&chat, &segs);
         let texts: Vec<&str> = shown.iter().map(|s| s.text.as_str()).collect();
-        assert_eq!(texts, ["viewer : MDR", "viewer : OMG le saut"]);
+        assert_eq!(texts, ["MDR", "OMG le saut"]);
         assert!((shown[1].t - 4.0).abs() < 1e-9);
     }
 }
