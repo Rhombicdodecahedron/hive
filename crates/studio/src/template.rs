@@ -27,6 +27,9 @@ pub struct Template {
     pub intro: Option<Intro>,
     pub outro: Option<Outro>,
     pub sound: Option<Sound>,
+    /// Where two parts of the video meet: "flash" (a short white flash and a soft whoosh, the
+    /// default) or "none".
+    pub cuts: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,6 +64,8 @@ pub struct HookStyle {
     pub show: bool,
     /// "poppins", "inter" or "archivo".
     pub font: String,
+    /// How long it stays, from the start; 0: the whole clip.
+    pub seconds: f64,
 }
 
 impl Default for HookStyle {
@@ -72,6 +77,7 @@ impl Default for HookStyle {
             box_color: "#FFFFFF".into(),
             show: true,
             font: String::new(),
+            seconds: 3.5,
         }
     }
 }
@@ -95,6 +101,9 @@ pub struct CaptionStyle {
     pub tilt: f64,
     /// The word being said comes in a little bigger and settles.
     pub pop: bool,
+    /// The colours of the other voices, when the transcriber tells them apart: the one who
+    /// speaks most stays white, the next takes the first colour… Empty: yellow, cyan, pink.
+    pub voices: Vec<String>,
 }
 
 impl Default for CaptionStyle {
@@ -110,6 +119,7 @@ impl Default for CaptionStyle {
             plate_edge: None,
             tilt: 0.0,
             pop: false,
+            voices: Vec::new(),
         }
     }
 }
@@ -327,8 +337,10 @@ pub fn graph(
     hook_files: &[impl AsRef<Path>],
     subtitles: Option<&Path>,
     fonts: &Path,
+    cuts: &[f64],
 ) {
     let (w, h) = (layout.width, layout.height);
+    let cuts: &[f64] = if t.cuts == "none" { &[] } else { cuts };
     let videos: Vec<&Zone> = t.zones.iter().filter(|z| z.picture.is_none()).collect();
     let blur = t.background.is_empty() || t.background == "blur";
     let splits = videos.len() + usize::from(blur);
@@ -436,6 +448,14 @@ pub fn graph(
         last = "li".to_owned();
     }
     g.push_str(&format!("[{last}]null"));
+    // where two parts meet: a short white flash, so the jump reads as a cut, not a glitch
+    for c in cuts {
+        g.push_str(&format!(
+            ",drawbox=x=0:y=0:w=iw:h=ih:color=white@0.45:t=fill:enable='between(t,{:.2},{:.2})'",
+            (c - 0.04).max(0.0),
+            c + 0.08
+        ));
+    }
 
     let fonts_dir = escape_path(fonts);
     let hs = t.hook.clone().unwrap_or_default();
@@ -443,9 +463,19 @@ pub fn graph(
     if hs.show {
         let top = px(hs.y.clamp(0.0, 0.95), h);
         let line = hs.size * 155 / 100;
+        // gone after its seconds, fading out the last 0.3 s: the clip speaks for itself then
+        let until = if hs.seconds > 0.5 {
+            let s = hs.seconds.min(length);
+            format!(
+                ":alpha='if(lt(t,{a:.2}),1,max(0,({s:.2}-t)/0.3))':enable='lt(t,{s:.2})'",
+                a = s - 0.3
+            )
+        } else {
+            String::new()
+        };
         for (i, f) in hook_files.iter().enumerate() {
             g.push_str(&format!(
-                ",drawtext=fontfile='{font_e}':textfile='{}':fontsize={}:fontcolor={}:box=1:boxcolor={}:boxborderw=18:x=(w-text_w)/2:y={}",
+                ",drawtext=fontfile='{font_e}':textfile='{}':fontsize={}:fontcolor={}:box=1:boxcolor={}:boxborderw=18:x=(w-text_w)/2:y={}{until}",
                 escape_path(f.as_ref()),
                 hs.size,
                 hex(&hs.color).unwrap_or_else(|| "black".into()),
@@ -484,14 +514,28 @@ pub fn graph(
     } else {
         String::new()
     };
-    match &t.sound {
-        Some(s) => g.push_str(&format!(
-            "{src}[fx];[ac]{pad}aresample=48000[main];[main][fx]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB[aout]",
-            src = sound_source(s)
-        )),
-        None => g.push_str(&format!(
+    // the sound at the start, and a soft whoosh under each cut
+    let mut fx: Vec<String> = t.sound.iter().map(sound_source).collect();
+    for c in cuts {
+        let ms = ((c - 0.2).max(0.0) * 1000.0) as u64;
+        fx.push(format!(
+            "anoisesrc=d=0.4:c=pink:a=0.5,highpass=f=700,lowpass=f=4500,afade=t=in:d=0.18,afade=t=out:st=0.18:d=0.22,volume=0.25,adelay={ms}|{ms}"
+        ));
+    }
+    if fx.is_empty() {
+        g.push_str(&format!(
             "[ac]{pad}loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB[aout]"
-        )),
+        ));
+    } else {
+        let mut ins = String::new();
+        for (i, src) in fx.iter().enumerate() {
+            g.push_str(&format!("{src},aresample=48000[fx{i}];"));
+            ins.push_str(&format!("[fx{i}]"));
+        }
+        g.push_str(&format!(
+            "[ac]{pad}aresample=48000[main];[main]{ins}amix=inputs={}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB[aout]",
+            fx.len() + 1
+        ));
     }
 }
 
@@ -535,6 +579,9 @@ fn style_colour(c: &str, alpha: u8) -> Option<String> {
 }
 
 /// The name colours of the chat, as Twitch picks them, and brighter ones for bubbles' initials.
+/// The other voices' colours in the captions, in order.
+const VOICES: [&str; 3] = ["#FFE14D", "#6CF0FF", "#FF8AD8"];
+
 const NAMES: [&str; 8] = [
     "#FF7F50", "#1E90FF", "#00E676", "#FF69B4", "#B2FF59", "#FFB300", "#40C4FF", "#E040FB",
 ];
@@ -624,10 +671,22 @@ pub fn ass(
         if c.tilt.abs() > 0.1 {
             now.push_str(&format!("\\frz{:.1}", c.tilt.clamp(-12.0, 12.0)));
         }
+        let voices: Vec<String> = if c.voices.is_empty() {
+            VOICES.iter().map(|v| (*v).to_owned()).collect()
+        } else {
+            c.voices.clone()
+        };
         for st in steps {
             let Some((cur, before)) = st.words.split_last() else {
                 continue;
             };
+            // another voice than the main one: its line in its colour
+            let tint = st
+                .voice
+                .filter(|&v| v > 0)
+                .and_then(|v| ass_colour(&voices[(v - 1) % voices.len()]))
+                .map(|c| format!("{{\\c{c}}}"))
+                .unwrap_or_default();
             let before = if before.is_empty() {
                 String::new()
             } else {
@@ -636,14 +695,14 @@ pub fn ass(
             let (t0, t1) = (ass_time(st.t0), ass_time(st.t1));
             match &plate {
                 None => events.push(format!(
-                    "Dialogue: 0,{t0},{t1},Cap,,0,0,0,,{before}{{\\c{}{now}}}{cur}",
+                    "Dialogue: 0,{t0},{t1},Cap,,0,0,0,,{tint}{before}{{\\c{}{now}}}{cur}",
                     ass_colour(&c.highlight).unwrap_or_else(|| "&H0AD6FF&".into())
                 )),
                 Some(_) => {
                     // the line as usual with the word hidden, its plate on top: the same text in
                     // every layer keeps them aligned
                     events.push(format!(
-                        "Dialogue: 0,{t0},{t1},Cap,,0,0,0,,{before}{{\\alpha&HFF&{now}}}{cur}"
+                        "Dialogue: 0,{t0},{t1},Cap,,0,0,0,,{tint}{before}{{\\alpha&HFF&{now}}}{cur}"
                     ));
                     let hidden = "{\\1a&HFF&\\3a&HFF&}";
                     if styles.iter().any(|s| s.starts_with("Style: Edge,")) {
@@ -942,6 +1001,7 @@ mod tests {
             &["/tmp/h0.txt"],
             None,
             Path::new("/tmp/fonts"),
+            &[10.0],
         );
         assert!(g.contains("color=c=0x101418:s=1080x1920"), "{g}");
         assert!(
@@ -954,9 +1014,23 @@ mod tests {
         );
         assert!(g.contains("[l0][z1]overlay=0:0[l1]"), "{g}");
         assert!(g.contains("drawbox=x=0:y=0:w=iw:h=ih:color=0x9146FF"));
-        assert!(g.contains("sine=f=880") && g.contains("amix=inputs=2"));
+        assert!(g.contains("sine=f=880"));
         assert!(g.ends_with("[aout]"));
         assert!(g.contains("fontfile='/tmp/fonts/Poppins-ExtraBold.ttf'"));
+        assert!(
+            g.contains(
+                "drawbox=x=0:y=0:w=iw:h=ih:color=white@0.45:t=fill:enable='between(t,9.96,10.08)'"
+            ),
+            "a flash at the cut: {g}"
+        );
+        assert!(
+            g.contains("adelay=9800|9800") && g.contains("amix=inputs=3"),
+            "the sound and a whoosh: {g}"
+        );
+        assert!(
+            g.contains(":enable='lt(t,3.50)'"),
+            "the hook goes after 3.5 s: {g}"
+        );
     }
 
     #[test]
@@ -984,6 +1058,7 @@ mod tests {
             t0: 1.0,
             t1: 1.4,
             words: vec!["il".into(), "a".into(), "sauté".into()],
+            voice: None,
         }];
         let chat = vec![
             ShownMessage {

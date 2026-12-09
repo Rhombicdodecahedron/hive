@@ -131,30 +131,28 @@ impl Studio {
         let Some(t) = &self.clip_transcriber else {
             return words.to_vec();
         };
-        let mut out = words.to_vec();
-        for seg in &m.segments {
-            let (a, b) = ((seg.start - 0.4).max(0.0), seg.end + 0.4);
-            let fresh = self.media.audio_part(video, a, b).and_then(|audio| {
-                let w = t.words(&audio, language);
-                let _ = fs::remove_file(&audio);
-                w
-            });
-            match fresh {
-                Ok(fresh) if !fresh.is_empty() => {
-                    out.retain(|w| w.e <= a || w.s >= b);
-                    out.extend(fresh.into_iter().map(|w| Word {
-                        s: w.s + a,
-                        e: w.e + a,
-                        ..w
-                    }));
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    say(&format!("kept the first transcript for this part ({e})"));
-                    return words.to_vec();
-                }
+        // all the parts in one go: one request, and the same name for a voice in every part
+        let parts: Vec<(f64, f64)> = m
+            .segments
+            .iter()
+            .map(|s| ((s.start - 0.4).max(0.0), s.end + 0.4))
+            .collect();
+        let fresh = self.media.audio_parts(video, &parts).and_then(|audio| {
+            let w = t.words(&audio, language);
+            let _ = fs::remove_file(&audio);
+            w
+        });
+        let fresh = match fresh {
+            Ok(f) if !f.is_empty() => f,
+            Ok(_) => return words.to_vec(),
+            Err(e) => {
+                say(&format!("kept the first transcript for this clip ({e})"));
+                return words.to_vec();
             }
-        }
+        };
+        let mut out = words.to_vec();
+        out.retain(|w| parts.iter().all(|&(a, b)| w.e <= a || w.s >= b));
+        out.extend(back_in_source(fresh, &parts));
         out.sort_by(|x, y| x.s.total_cmp(&y.s));
         out
     }
@@ -488,6 +486,29 @@ impl Studio {
     }
 }
 
+/// Words heard in the parts played back to back, at their times in the source.
+fn back_in_source(words: Vec<Word>, parts: &[(f64, f64)]) -> Vec<Word> {
+    let mut starts = Vec::with_capacity(parts.len());
+    let mut at = 0.0;
+    for (a, b) in parts {
+        starts.push(at);
+        at += b - a;
+    }
+    words
+        .into_iter()
+        .filter_map(|w| {
+            let i = starts.iter().rposition(|&o| w.s >= o - 0.05)?;
+            let (a, b) = parts[i];
+            let shift = a - starts[i];
+            Some(Word {
+                s: (w.s + shift).max(a),
+                e: (w.e + shift).min(b),
+                ..w
+            })
+        })
+        .collect()
+}
+
 /// The boxes in the LLM's answer that make sense as cameras; anything else is dropped rather
 /// than guessed.
 pub fn parse_cams(answer: &str) -> Vec<[f64; 4]> {
@@ -616,6 +637,26 @@ pub fn write_caption(dir: &Path, clip: &Made, title: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_heard_in_parts_played_together_go_back_to_their_place() {
+        let w = |t: &str, s: f64, e: f64| Word {
+            w: t.into(),
+            s,
+            e,
+            speaker: Some("speaker_1".into()),
+        };
+        // parts 100-110 and 200-205 played back to back: 0-10, then 10-15
+        let back = back_in_source(
+            vec![w("un", 2.0, 2.5), w("deux", 11.0, 11.4)],
+            &[(100.0, 110.0), (200.0, 205.0)],
+        );
+        assert_eq!(
+            back.iter().map(|w| (w.s, w.e)).collect::<Vec<_>>(),
+            vec![(102.0, 102.5), (201.0, 201.4)]
+        );
+        assert_eq!(back[1].speaker.as_deref(), Some("speaker_1"));
+    }
 
     #[test]
     fn cameras_are_read_from_the_answer_and_nonsense_is_dropped() {

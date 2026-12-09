@@ -158,6 +158,34 @@ impl Media {
         Ok(out)
     }
 
+    /// Parts of the sound (start, end in the source) one after the other in one file, so that a
+    /// transcriber hears them together and names the voices the same way throughout.
+    pub fn audio_parts(&self, video: &Path, parts: &[(f64, f64)]) -> Result<PathBuf> {
+        let out = self.work_dir()?.join("parts.wav");
+        let mut cmd = Command::new(&self.ffmpeg);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
+        for (a, b) in parts {
+            cmd.args(["-ss", &format!("{a:.3}"), "-to", &format!("{b:.3}"), "-i"])
+                .arg(video);
+        }
+        let inputs: String = (0..parts.len()).map(|i| format!("[{i}:a]")).collect();
+        cmd.args([
+            "-filter_complex",
+            &format!("{inputs}concat=n={}:v=0:a=1[o]", parts.len()),
+            "-map",
+            "[o]",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "pcm_s16le",
+        ])
+        .arg(&out);
+        self.run("ffmpeg", &mut cmd)?;
+        Ok(out)
+    }
+
     /// The sound's level, second by second (dB, -90 for silence): where it jumps.
     pub fn levels(&self, video: &Path) -> Result<Vec<(f64, f64)>> {
         let out = self.run(
@@ -357,6 +385,14 @@ impl Media {
                 render::parts(&mut g, segments);
                 g.push_str(&format!("concat=n={}:v=1:a=1[vc][ac];", segments.len()));
                 let length: f64 = segments.iter().map(Segment::len).sum();
+                let cuts: Vec<f64> = segments
+                    .iter()
+                    .scan(0.0, |at, s| {
+                        *at += s.len();
+                        Some(*at)
+                    })
+                    .take(segments.len().saturating_sub(1))
+                    .collect();
                 crate::template::graph(
                     &mut g,
                     t,
@@ -365,6 +401,7 @@ impl Media {
                     &hook_files,
                     subs,
                     font.parent().unwrap_or(Path::new(".")),
+                    &cuts,
                 );
                 g
             }

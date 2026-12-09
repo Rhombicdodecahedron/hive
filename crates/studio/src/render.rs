@@ -246,6 +246,13 @@ pub fn captions(words: &[Word], segments: &[Segment], layout: &Layout) -> Vec<St
             if let Some(last) = said.last_mut() {
                 *last = format!("{{\\c{}}}{last}", layout.highlight);
             }
+            // another voice than the main one: its line in yellow, cyan or pink
+            if let Some(v) = s.voice.filter(|&v| v > 0)
+                && let Some(first) = said.first_mut()
+            {
+                let tint = ["&H4DE1FF&", "&HFFF06C&", "&HD88AFF&"][(v - 1) % 3];
+                *first = format!("{{\\c{tint}}}{first}");
+            }
             format!(
                 "Dialogue: 0,{},{},Cap,,0,0,0,,{}",
                 ass_time(s.t0),
@@ -262,9 +269,31 @@ pub struct Step {
     pub t0: f64,
     pub t1: f64,
     pub words: Vec<String>,
+    /// Who says them: the voices ranked by how much they speak in the clip, 0 the most. None
+    /// when the transcriber doesn't tell voices apart.
+    pub voice: Option<usize>,
 }
 
 pub fn caption_steps(words: &[Word], segments: &[Segment], layout: &Layout) -> Vec<Step> {
+    // the voices of the clip, the one who speaks most first
+    let mut voices: Vec<(&str, usize)> = Vec::new();
+    for w in words.iter().filter(|w| {
+        segments
+            .iter()
+            .any(|s| w.s >= s.start - 0.05 && w.e <= s.end + 0.05)
+    }) {
+        if let Some(v) = w.speaker.as_deref() {
+            match voices.iter_mut().find(|x| x.0 == v) {
+                Some(x) => x.1 += 1,
+                None => voices.push((v, 1)),
+            }
+        }
+    }
+    voices.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let voice_of = |w: &Word| {
+        let v = w.speaker.as_deref()?;
+        voices.iter().position(|x| x.0 == v)
+    };
     let mut steps = Vec::new();
     let mut offset = 0.0;
     for seg in segments {
@@ -276,7 +305,10 @@ pub fn caption_steps(words: &[Word], segments: &[Segment], layout: &Layout) -> V
         let mut cur: Vec<&Word> = Vec::new();
         for w in ws {
             if let (Some(first), Some(last)) = (cur.first(), cur.last())
-                && (cur.len() >= layout.caption_words || w.s - last.e > 0.35 || w.e - first.s > 1.3)
+                && (cur.len() >= layout.caption_words
+                    || w.s - last.e > 0.35
+                    || w.e - first.s > 1.3
+                    || w.speaker != last.speaker)
             {
                 chunks.push(std::mem::take(&mut cur));
             }
@@ -312,6 +344,7 @@ pub fn caption_steps(words: &[Word], segments: &[Segment], layout: &Layout) -> V
                     t0: t0 - seg.start + offset,
                     t1: t1 - seg.start + offset,
                     words: said,
+                    voice: voice_of(chunk[0]),
                 });
             }
         }
@@ -520,7 +553,40 @@ mod tests {
             w: text.into(),
             s,
             e,
+            speaker: None,
         }
+    }
+
+    #[test]
+    fn another_voice_starts_its_own_line_in_its_colour() {
+        let said = |t: &str, s: f64, who: &str| Word {
+            speaker: Some(who.into()),
+            ..w(t, s, s + 0.2)
+        };
+        let words = vec![
+            said("tu", 1.0, "speaker_1"),
+            said("vois", 1.25, "speaker_1"),
+            said("quoi", 1.5, "speaker_0"),
+            said("rien", 1.75, "speaker_1"),
+        ];
+        let seg = [Segment {
+            start: 0.0,
+            end: 3.0,
+        }];
+        let layout = Layout {
+            uppercase: false,
+            ..Layout::default()
+        };
+        let steps = caption_steps(&words, &seg, &layout);
+        // speaker_1 says most: voice 0; "quoi" is another voice on a line of its own
+        let lines: Vec<(Vec<String>, Option<usize>)> =
+            steps.iter().map(|s| (s.words.clone(), s.voice)).collect();
+        assert_eq!(lines[1], (vec!["tu".into(), "vois".into()], Some(0)));
+        assert_eq!(lines[2], (vec!["quoi".into()], Some(1)));
+        assert!(
+            captions(&words, &seg, &layout)[2].contains("{\\c&H4DE1FF&}"),
+            "yellow"
+        );
     }
 
     #[test]

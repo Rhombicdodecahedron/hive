@@ -73,6 +73,7 @@ fn video(dir: &Path) -> PathBuf {
             },
             s: i as f64 + 0.1,
             e: i as f64 + 0.6,
+            speaker: None,
         })
         .collect();
     hive_studio::words::save(&hive_studio::words::path_for(&path), &words).unwrap();
@@ -117,6 +118,7 @@ impl hive_studio::Transcriber for Counting {
             w: "retranscrit".into(),
             s: 0.5,
             e: 0.9,
+            speaker: None,
         }])
     }
     fn name(&self) -> String {
@@ -199,8 +201,8 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
 
     assert_eq!(
         parts.load(Ordering::SeqCst),
-        3,
-        "only the clips' parts are transcribed again: two, then one"
+        2,
+        "each clip's parts are transcribed again, together: one request per clip"
     );
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 3, "one pick, then one look per bright moment");
@@ -465,6 +467,7 @@ fn a_clip_follows_its_template() {
             w: (*w).into(),
             s: 5.8 + i as f64 * 0.35,
             e: 6.1 + i as f64 * 0.35,
+            speaker: None,
         })
         .collect::<Vec<_>>();
     let made = studio.make(&src, &said, &m, &out).unwrap();

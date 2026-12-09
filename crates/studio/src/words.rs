@@ -16,6 +16,9 @@ pub struct Word {
     pub w: String,
     pub s: f64,
     pub e: f64,
+    /// Who says it, when the transcriber tells voices apart (ElevenLabs): "speaker_0"…
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
 }
 
 /// A line of the transcript as the LLM reads it: where it starts, and what is said.
@@ -184,6 +187,7 @@ mod tests {
             w: text.into(),
             s,
             e,
+            speaker: None,
         }
     }
 

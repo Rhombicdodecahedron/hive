@@ -50,6 +50,8 @@ impl Transcriber for ElevenLabs {
             ("language_code", language),
             ("timestamps_granularity", "word"),
             ("tag_audio_events", "false"),
+            // who says what: the clips' captions take a colour per voice
+            ("diarize", "true"),
         ] {
             body.extend_from_slice(
                 format!(
@@ -110,6 +112,7 @@ impl Transcriber for ElevenLabs {
                             w: t.to_owned(),
                             s: w["start"].as_f64().unwrap_or(0.0),
                             e: w["end"].as_f64().unwrap_or(0.0),
+                            speaker: w["speaker_id"].as_str().map(str::to_owned),
                         })
                     })
                     .collect()
@@ -269,6 +272,7 @@ fn parse_whisper_server(text: &str) -> Result<Vec<Word>, String> {
                 w: t.to_owned(),
                 s: s["start"].as_f64()?,
                 e: s["end"].as_f64()?,
+                speaker: None,
             })
         })
         .collect())
@@ -291,6 +295,7 @@ fn parse_whisper(text: &str) -> Result<Vec<Word>, String> {
                 w: t.to_owned(),
                 s: s["offsets"]["from"].as_f64()? / 1000.0,
                 e: s["offsets"]["to"].as_f64()? / 1000.0,
+                speaker: None,
             })
         })
         .collect())
