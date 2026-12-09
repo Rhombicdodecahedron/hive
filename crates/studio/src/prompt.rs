@@ -38,6 +38,35 @@ video's language, in the words of the audience: \"When you…\", \"X players whe
 - The caption is the post's description: one or two sentences in the video's language, an \
 emoji at most two, then 3 to 5 hashtags.";
 
+/// Said whenever the transcript has `[loud]` lines.
+pub const LOUD: &str = "\
+Lines marked [loud] are where the sound jumps well over the video's usual level, for a second \
+or more: a scream, a burst of laughter, a crash, a jump scare. The peak of a moment is often \
+there, its setup in the 10 to 30 seconds before it. Read what is said around it to know which \
+it is; a [loud] line alone is not a moment (music, a loud menu).";
+
+/// Said for a live stream (it has its chat replay).
+pub const STREAM: &str = "\
+This video is a live stream, not an edited video: most of it is play and chatter, and a clip \
+must find the few minutes that tell a small story on their own. Build each clip in four beats \
+and keep them all: the setup (what they are about to do, what they fear or bet on), the rise \
+(tension, banter, the chat egging them on), the peak (the scare, the fail, the clutch, the \
+punchline) and the reaction (screams, laughter, the other player's comeback, the chat \
+exploding). Cut what drags between the beats, up to 4 parts; never cut the setup that makes \
+the peak land, nor the reaction after it.
+
+What makes a stream clip, best first: a jump scare or a scream; a fit of laughter between the \
+players; a fail or a clutch they react to out loud; the streamer reading, answering or teasing \
+the chat, or the chat calling something before it happens; a squabble or trash talk between \
+players; a strange or absurd thing happening in the game. Lines marked [chat] are where the \
+viewers reacted live (a burst of messages, laughs like \"mdr\", \"kekw\", shock like \"wtf\"): \
+prefer those moments when what is said backs them up.
+
+Leave out: long quiet play, menus and loading screens, talk about the stream itself \
+(schedule, subs, giveaways, the setup) unless it is funny on its own, and any moment whose \
+peak or reaction isn't inside the clip. The hook names the story, not the game: \"He thought \
+the door was locked…\", not \"Horror game moment\".";
+
 /// `rules` empty: [`RULES`].
 pub fn pick_system(rules: &str, guidelines: &str) -> String {
     let rules = if rules.trim().is_empty() {

@@ -32,7 +32,7 @@ impl std::fmt::Display for Segment {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Moment {
-    /// One to three parts, in order; the clip plays them back to back.
+    /// One to four parts, in order; the clip plays them back to back.
     pub segments: Vec<Segment>,
     /// The line written on top of the clip.
     pub hook: String,

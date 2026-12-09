@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::chat;
 use crate::llm::{Llm, Part};
+use crate::loud;
 use crate::media::Media;
 use crate::moment::{self, Moment, Segment};
 use crate::prompt;
@@ -227,14 +228,40 @@ impl Studio {
         let title = Self::title(video);
         let system = prompt::pick_system(&opts.rules, &opts.guidelines);
         let mut transcript = words::transcript(words);
-        if let Some(msgs) = chat::load(video) {
-            let b = chat::bursts(&msgs);
+        let chat = chat::load(video);
+        if let Some(msgs) = &chat {
+            let b = chat::bursts(msgs);
             say(&format!(
                 "chat: {} messages, {} moments where it reacted",
                 msgs.len(),
                 b.len()
             ));
             transcript = chat::annotate(&transcript, &b);
+        }
+        let levels = match loud::load(video) {
+            Some(l) => l,
+            None => {
+                say("listening for the loud moments");
+                let l = self.media.levels(video).unwrap_or_default();
+                loud::save(video, &l);
+                l
+            }
+        };
+        let peaks = loud::peaks(&levels);
+        if !peaks.is_empty() {
+            say(&format!(
+                "{} loud moments (screams, laughs, scares)",
+                peaks.len()
+            ));
+            transcript = chat::insert(&transcript, loud::lines(&peaks));
+        }
+        // said here rather than in the rules, so a prompt of an account's own keeps them
+        let mut system = system;
+        if !peaks.is_empty() {
+            system = format!("{system}\n\n{}", prompt::LOUD);
+        }
+        if chat.is_some() {
+            system = format!("{system}\n\n{}", prompt::STREAM);
         }
         let windows = windows(&transcript, WINDOW_CHARS);
         let mut found = Vec::new();

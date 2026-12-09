@@ -90,27 +90,36 @@ pub fn bursts(msgs: &[Message]) -> Vec<Burst> {
 
 /// The transcript with a `[chat]` line where the chat reacted, in time order.
 pub fn annotate(transcript: &str, bursts: &[Burst]) -> String {
-    if bursts.is_empty() {
+    insert(
+        transcript,
+        bursts.iter().map(|b| (b.t, chat_line(b))).collect(),
+    )
+}
+
+/// The transcript with lines of its own (each ending with a newline) where their time falls.
+pub fn insert(transcript: &str, mut extra: Vec<(f64, String)>) -> String {
+    if extra.is_empty() {
         return transcript.to_owned();
     }
+    extra.sort_by(|a, b| a.0.total_cmp(&b.0));
     let line_time = |l: &str| {
         l.split_whitespace()
             .next()
             .and_then(crate::words::parse_clock)
     };
-    let mut out = String::with_capacity(transcript.len() + bursts.len() * 60);
-    let mut pending = bursts.iter().peekable();
+    let mut out = String::with_capacity(transcript.len() + extra.len() * 60);
+    let mut pending = extra.into_iter().peekable();
     for line in transcript.lines() {
         if let Some(t) = line_time(line) {
-            while let Some(b) = pending.next_if(|b| b.t <= t) {
-                out.push_str(&chat_line(b));
+            while let Some((_, l)) = pending.next_if(|e| e.0 <= t) {
+                out.push_str(&l);
             }
         }
         out.push_str(line);
         out.push('\n');
     }
-    for b in pending {
-        out.push_str(&chat_line(b));
+    for (_, l) in pending {
+        out.push_str(&l);
     }
     out
 }

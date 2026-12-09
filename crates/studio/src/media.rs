@@ -158,6 +158,26 @@ impl Media {
         Ok(out)
     }
 
+    /// The sound's level, second by second (dB, -90 for silence): where it jumps.
+    pub fn levels(&self, video: &Path) -> Result<Vec<(f64, f64)>> {
+        let out = self.run(
+            "ffmpeg",
+            Command::new(&self.ffmpeg)
+                .args(["-hide_banner", "-nostats", "-i"])
+                .arg(video)
+                .args([
+                    "-vn",
+                    "-af",
+                    "aresample=16000,pan=mono|c0=c0,asetnsamples=n=16000:p=0,astats=metadata=1:reset=1,\
+                     ametadata=mode=print:key=lavfi.astats.Overall.RMS_level:file=-",
+                    "-f",
+                    "null",
+                    "-",
+                ]),
+        )?;
+        Ok(crate::loud::parse(&String::from_utf8_lossy(&out.stdout)))
+    }
+
     /// How bright the brighter part of the frame at `t` is: its 90th percentile (0 to 255).
     pub fn light(&self, video: &Path, t: f64) -> Result<f64> {
         let out = self.run(
