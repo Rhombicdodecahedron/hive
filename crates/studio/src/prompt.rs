@@ -27,11 +27,12 @@ loading screens, night scenes where little can be seen, and anything that needs 
 the video to make sense.
 
 Shape of a clip:
-- 15 to 40 seconds in total (the clip's length is the sum of its parts).
+- 20 to 50 seconds in total (the clip's length is the sum of its parts), as long as the \
+story needs: never cut the payoff or the reaction short to make it shorter.
 - Start on the action or the line that sets it up, never on silence or \"so, um\". The \
 first second decides if people stay.
 - Up to 3 parts of the video joined, in order, to cut a dull middle. Keep the end: the \
-payoff and the reaction to it.
+payoff and the whole reaction to it, until it settles.
 - The hook is the line written on top of the clip: short (under 60 characters), in the \
 video's language, in the words of the audience: \"When you…\", \"X players when…\", \
 \"What happens when…\". No clickbait the clip doesn't deliver.
@@ -88,7 +89,10 @@ Decide if it makes a clip people watch to the end, and cut it. A good clip tells
 someone who never saw the video understands: the setup (what they try, fear or bet on), the \
 rise, the payoff that shows on screen or is heard (the scare, the fail, the clutch, the \
 punchline, the twist) and the reaction to it. Start on the first second of the setup, never \
-on silence or small talk; end right after the reaction, not before. Up to 4 parts, in order, \
+on silence or small talk. End once the reaction has played out: the scream ends, the laugh \
+dies down, the last line about it lands; never in the middle of a sentence, a laugh or the \
+action. Give it the time it needs: a story cut short loses the viewer more than a few \
+seconds more. Up to 4 parts, in order, \
 to cut what drags between the beats, in the length asked.
 
 Score each from 0 to 10, honestly (most moments are 4 to 7): hook (do the first 2 seconds make \
@@ -103,7 +107,7 @@ the camera or reacts, a \"face\"; on the game's peak, a \"zoom\"; on a jump scar
 
 Answer with JSON only:
 {\"keep\": true|false, \"segments\": [[\"mm:ss.s\", \"mm:ss.s\"]], \"hook\": \"…\", \
-\"effects\": [{\"kind\": \"zoom|face|cam|scare\", \"at\": \"mm:ss.s\", \"until\": \"mm:ss.s\"}], \
+\"effects\": [{\"kind\": \"zoom|face|cam|scare\", \"at\": \"mm:ss.s\", \"until\": \"mm:ss.s\", \"size\": 0.35-0.95}], \
 \"beats\": {\"setup\": \"mm:ss.s\", \"payoff\": \"mm:ss.s\", \"reaction_end\": \"mm:ss.s\"}, \
 \"scores\": {\"hook\": 0-10, \"story\": 0-10, \"emotion\": 0-10, \"alone\": 0-10}, \
 \"why\": \"one sentence: the story, or why it is dropped\"}
@@ -156,9 +160,12 @@ pub fn story_user(
 pub const EFFECTS: &str = "\
 Effects, for the edit: 0 to 4 a moment, none rather than a wrong one, each at a time inside \
 its parts. \"zoom\": a slow push in on the game at the peak, the instant it lands (until: when \
-it is over, 2 s by default). \"face\": the streamer's camera pushes in on their face while they \
-react to what happened, look into the camera, laugh, scream or say something to the viewers \
-(a stream with a face cam only; until: when the reaction ends, 2.5 s by default). \"cam\": \
+it is over, 2 s by default). \"face\": the streamer's face shown big in the middle of the \
+screen while they react to what happened, look into the camera, laugh, scream or say \
+something to the viewers (a stream with a face cam only; until: when the reaction ends, 2.5 s \
+by default; size: its share of the screen's height, 0.35 to 0.95: about 0.9 for a scream or a \
+fit of laughter, 0.6 to 0.75 for a strong reaction, 0.45 for a look into the camera or a short \
+line). \"cam\": \
 the camera shown big in the middle for a long reaction (3 s by default). \"scare\": a short \
 shake and flash, exactly on a jump scare or a scream (a [loud] line), never elsewhere. Match \
 them to the story: a horror game's scare gets \"scare\" then \"face\" on the scream; a fail \

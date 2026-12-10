@@ -442,7 +442,7 @@ impl Media {
                 };
                 let mut g = String::new();
                 render::parts(&mut g, segments);
-                g.push_str(&format!("concat=n={}:v=1:a=1[vc][ac];", segments.len()));
+                g.push_str(&render::joined(segments));
                 let length: f64 = segments.iter().map(Segment::len).sum();
                 let cuts: Vec<f64> = segments
                     .iter()

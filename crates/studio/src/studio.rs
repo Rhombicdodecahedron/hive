@@ -41,8 +41,8 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             count: 6,
-            min: 15.0,
-            max: 40.0,
+            min: 18.0,
+            max: 55.0,
             language: "fr".into(),
             guidelines: String::new(),
             rules: String::new(),
@@ -82,6 +82,8 @@ impl Notes {
     }
 }
 
+/// The last part runs this much past its end: the clip ends on the reaction, not on a syllable.
+const TAIL: f64 = 1.2;
 /// Seen from this much before a moment to this much after it, for its setup and its reaction.
 const BEFORE: f64 = 20.0;
 const AFTER: f64 = 15.0;
@@ -762,7 +764,13 @@ impl Studio {
 
     /// Cut the clip.
     pub fn make(&self, video: &Path, words: &[Word], m: &Moment, out: &Path) -> Result<Made> {
-        let segments = words::tighten(&m.segments, words, 0.15);
+        let duration = self.media.duration(video)?;
+        let segments = words::settle(
+            &words::tighten(&m.segments, words, 0.15),
+            words,
+            TAIL,
+            duration,
+        );
         if segments.is_empty() {
             return Err(Error::Input(
                 "nothing left once the silences are cut".into(),

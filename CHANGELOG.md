@@ -3,6 +3,16 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.8.0 (2026-12-10)
+
+- Clips end cleanly: never in the middle of a word, the last part runs 1.2 s more so the
+  reaction plays out, and the sound fades out over the last half second. The LLM is told to
+  end once the reaction has settled and to take the time the story needs; clips may now run
+  18 to 55 s (`min_seconds`, `max_seconds` in `[studio]` still choose).
+- "face" shows the streamer's face big in the middle of the screen, as tall as the LLM decides
+  for that moment (`size`, 0.35 to 0.95 of the screen: about 0.9 for a scream, 0.45 for a look
+  into the camera), cut around the face.
+
 ## 0.7.0 (2026-12-10)
 
 - A first look at the whole video before anything is picked: frames across it, its title and

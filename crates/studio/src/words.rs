@@ -148,6 +148,32 @@ pub fn tighten(segments: &[Segment], words: &[Word], lead: f64) -> Vec<Segment> 
         .collect()
 }
 
+/// Never cut in the middle of a word: a part that ends while one is said ends just after it.
+/// The last part runs `tail` seconds more, so the reaction plays out and the clip ends on
+/// it rather than on its last syllable. Within the video (`duration`).
+pub fn settle(segments: &[Segment], words: &[Word], tail: f64, duration: f64) -> Vec<Segment> {
+    let n = segments.len();
+    segments
+        .iter()
+        .enumerate()
+        .map(|(i, seg)| {
+            let mut end = seg.end;
+            if let Some(w) = words.iter().find(|w| w.s < end && w.e > end) {
+                end = w.e + 0.15;
+            }
+            if i + 1 == n {
+                end += tail;
+            }
+            // a part never runs into the next one
+            let next = segments.get(i + 1).map_or(duration, |s| s.start);
+            Segment {
+                start: seg.start,
+                end: end.min(next).min(duration).max(seg.end.min(duration)),
+            }
+        })
+        .collect()
+}
+
 /// Spoken numbers after a name in capitals become digits: "GTA cinq" → "GTA 5".
 pub fn fix_numbers(words: &mut [Word]) {
     const NUMBERS: &[(&str, &str)] = &[
@@ -180,6 +206,32 @@ pub fn fix_numbers(words: &mut [Word]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_clip_ends_after_its_last_word_and_a_little_more() {
+        let w = |s: f64, e: f64| Word {
+            w: "mot".into(),
+            s,
+            e,
+            speaker: None,
+        };
+        let words = [w(9.6, 10.4), w(19.7, 20.6)];
+        let segs = [
+            Segment {
+                start: 2.0,
+                end: 10.0,
+            },
+            Segment {
+                start: 12.0,
+                end: 20.0,
+            },
+        ];
+        let out = settle(&segs, &words, 1.2, 21.0);
+        assert_eq!(out[0].end, 10.55, "not cut mid-word");
+        assert_eq!(out[1].end, 21.0, "the reaction plays out, within the video");
+        let out = settle(&segs, &[], 1.2, 100.0);
+        assert_eq!((out[0].end, out[1].end), (10.0, 21.2));
+    }
+
     use super::*;
 
     fn w(text: &str, s: f64, e: f64) -> Word {

@@ -61,6 +61,9 @@ pub struct Effect {
     /// Where it ends; None: as long as its kind lasts by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<f64>,
+    /// A face shown big: how tall, as a share of the screen (0.35 to 0.95); None: 0.75.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
 }
 
 /// The effects kept: known kinds, inside the clip's parts, four at most, and a camera shown big
@@ -85,6 +88,7 @@ pub fn keep_effects(effects: Vec<Effect>, segments: &[Segment]) -> Vec<Effect> {
         out.push(Effect {
             kind,
             until: e.until.filter(|&u| u > e.at),
+            size: e.size.map(|s| s.clamp(0.35, 0.95)),
             ..e
         });
         if out.len() == 4 {
@@ -287,6 +291,7 @@ fn effects(list: &[Value]) -> Vec<Effect> {
                 kind: e.get("kind")?.as_str()?.to_owned(),
                 at: time(e.get("at")?)?,
                 until: e.get("until").and_then(time),
+                size: e.get("size").and_then(Value::as_f64),
             })
         })
         .collect()

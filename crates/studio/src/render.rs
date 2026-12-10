@@ -106,6 +106,19 @@ impl Stream {
     }
 }
 
+/// How long the sound fades out at the clip's end: it ends, rather than stops.
+const FADE_OUT: f64 = 0.45;
+
+/// The parts played back to back into [vc][ac], the sound fading out at their end.
+pub fn joined(segments: &[Segment]) -> String {
+    let length: f64 = segments.iter().map(Segment::len).sum();
+    format!(
+        "concat=n={}:v=1:a=1[vc][acj];[acj]afade=t=out:st={:.2}:d={FADE_OUT}[ac];",
+        segments.len(),
+        (length - FADE_OUT).max(0.0)
+    )
+}
+
 /// How long the card to follow the channel stays at the end, after the clip itself.
 pub const END_CARD: f64 = 2.0;
 
@@ -417,12 +430,12 @@ pub fn filtergraph(
         );
         return g;
     }
+    g.push_str(&joined(segments));
     g.push_str(&format!(
-        "concat=n={}:v=1:a=1[vc][ac];[vc]split=2[bgsrc][fgsrc];\
+        "[vc]split=2[bgsrc][fgsrc];\
          [bgsrc]scale={q}:{qh}:force_original_aspect_ratio=increase,crop={q}:{qh},boxblur=8:2,eq=brightness=-0.12,scale={w}:{h}[bg];\
          [fgsrc]scale={zw}:{band}:force_original_aspect_ratio=increase,crop={w}:{band}[fg];\
          [bg][fg]overlay=0:{top}",
-        segments.len(),
         q = w / 4,
         qh = h / 4,
         zw = ((f64::from(w) * layout.zoom.max(1.0)) as u32) / 2 * 2,
@@ -468,11 +481,8 @@ fn stream_graph(
     let n = st.webcams.len();
     let tile = st.tile(layout);
     let length: f64 = segments.iter().map(Segment::len).sum();
-    g.push_str(&format!(
-        "concat=n={}:v=1:a=1[vc][ac];[vc]split={}",
-        segments.len(),
-        n + 1
-    ));
+    g.push_str(&joined(segments));
+    g.push_str(&format!("[vc]split={}", n + 1));
     for i in 0..n {
         g.push_str(&format!("[c{i}src]"));
     }

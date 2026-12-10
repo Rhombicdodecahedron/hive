@@ -347,8 +347,8 @@ fn a_streams_clip_has_its_webcam_on_top_and_ends_on_the_channel() {
     let out = dir.join("clip.mp4");
     let made = studio.make(&src, &[], &m, &out).unwrap();
     assert!(
-        (made.seconds - 12.0).abs() < 0.6,
-        "10 s and the 2 s card to follow: {}",
+        (made.seconds - 13.2).abs() < 0.6,
+        "10 s, 1.2 s for the reaction to end and the 2 s card to follow: {}",
         made.seconds
     );
     let probe = Command::new("ffprobe")
@@ -398,8 +398,8 @@ fn two_creators_cameras_go_on_top_and_nothing_is_added_at_the_end() {
     let out = dir.join("clip.mp4");
     let made = studio.make(&src, &[], &m, &out).unwrap();
     assert!(
-        (made.seconds - 10.0).abs() < 0.6,
-        "no end card: {}",
+        (made.seconds - 11.2).abs() < 0.6,
+        "10 s and 1.2 s for the reaction to end, no end card: {}",
         made.seconds
     );
     // a video whose cameras were already found isn't looked at again, even without an LLM
@@ -530,16 +530,19 @@ fn a_clip_follows_its_template() {
                 kind: "scare".into(),
                 at: 6.0,
                 until: None,
+                size: None,
             },
             hive_studio::moment::Effect {
                 kind: "zoom".into(),
                 at: 7.0,
                 until: Some(9.0),
+                size: None,
             },
             hive_studio::moment::Effect {
                 kind: "cam".into(),
                 at: 21.0,
                 until: Some(24.0),
+                size: None,
             },
         ],
     };
@@ -556,8 +559,8 @@ fn a_clip_follows_its_template() {
         .collect::<Vec<_>>();
     let made = studio.make(&src, &said, &m, &out).unwrap();
     assert!(
-        (made.seconds - 11.5).abs() < 0.6,
-        "the clip and its card: {}",
+        (made.seconds - 12.7).abs() < 0.6,
+        "the clip, its 1.2 s to end on the reaction, and its card: {}",
         made.seconds
     );
     let frame = dir.join("frame.png");

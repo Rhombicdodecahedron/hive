@@ -323,6 +323,8 @@ pub struct Beat {
     pub kind: String,
     pub from: f64,
     pub to: f64,
+    /// A face shown big: its share of the screen's height.
+    pub size: f64,
 }
 
 /// The moment's effects in the clip's time: its parts (silences cut) played back to back. An
@@ -360,6 +362,7 @@ pub fn beats(effects: &[crate::moment::Effect], segments: &[crate::moment::Segme
                 kind: e.kind.clone(),
                 from,
                 to,
+                size: e.size.unwrap_or(FACE_SIZE),
             })
         })
         .collect()
@@ -385,6 +388,9 @@ pub fn fit(src: Rect, face: Option<[f64; 2]>, aspect: f64, size: (u32, u32), clo
     let top = (fy * vh - ch / 2.0).clamp(y * vh, y * vh + bh - ch);
     [left / vw, top / vh, cw / vw, ch / vh]
 }
+
+/// A face shown big without a size given: three quarters of the screen.
+const FACE_SIZE: f64 = 0.75;
 
 fn px(f: f64, of: u32) -> u32 {
     ((f * f64::from(of)) as u32) / 2 * 2
@@ -552,26 +558,31 @@ pub fn graph(
         last = "li".to_owned();
     }
     if let Some(z) = cam_zone {
-        let [x, y, zw, zh] = z.at;
-        let (pw, ph) = (px(zw, w).max(2), px(zh, h).max(2));
+        // the face big in the middle of the screen, as tall as the moment asks: almost the
+        // whole screen for a scream, less for a look into the camera
         let src = z.source.unwrap_or([0.0, 0.0, 1.0, 1.0]);
-        let [sx, sy, sw, sh] = fit(src, z.face, f64::from(pw) / f64::from(ph), size, 0.62);
         let border = z
             .border
             .as_deref()
             .and_then(hex)
-            .map(|c| format!(",drawbox=x=0:y=0:w=iw:h=ih:color={c}:t=6"))
+            .map(|c| format!(",drawbox=x=0:y=0:w=iw:h=ih:color={c}:t=8"))
             .unwrap_or_default();
         for (k, b) in faces.iter().enumerate() {
+            let share = b.size.clamp(0.35, 0.95);
+            let (fw, fh) = (
+                px(if share > 0.6 { 1.0 } else { 0.9 }, w).max(2),
+                px(share, h).max(2),
+            );
+            let [sx, sy, sw, sh] = fit(src, z.face, f64::from(fw) / f64::from(fh), size, 1.0);
             g.push_str(&format!(
-                "[face{k}src]crop=iw*{sw:.4}:ih*{sh:.4}:iw*{sx:.4}:ih*{sy:.4},scale={pw}:{ph}{border},format=yuva420p,\
+                "[face{k}src]crop=iw*{sw:.4}:ih*{sh:.4}:iw*{sx:.4}:ih*{sy:.4},scale={fw}:{fh}{border},format=yuva420p,\
                  fade=t=in:st={a:.2}:d=0.3:alpha=1,fade=t=out:st={o:.2}:d=0.3:alpha=1[face{k}];\
-                 [{last}][face{k}]overlay={zx}:{zy}:enable='between(t,{a:.2},{e:.2})'[lf{k}];",
+                 [{last}][face{k}]overlay={fx}:{fy}:enable='between(t,{a:.2},{e:.2})'[lf{k}];",
                 a = b.from,
                 o = (b.to - 0.3).max(b.from),
                 e = b.to,
-                zx = px(x, w),
-                zy = px(y, h),
+                fx = (w - fw) / 2,
+                fy = (h - fh) / 2,
             ));
             last = format!("lf{k}");
         }
@@ -1113,6 +1124,7 @@ mod tests {
             kind: kind.into(),
             at,
             until,
+            size: None,
         };
         let b = super::beats(
             &[
@@ -1262,6 +1274,7 @@ mod tests {
                 kind: "zoom".into(),
                 from: 4.0,
                 to: 6.0,
+                size: 0.0,
             }],
         );
         assert!(g.contains("color=c=0x101418:s=1080x1920"), "{g}");
@@ -1293,6 +1306,7 @@ mod tests {
                 kind: "face".into(),
                 from: 7.0,
                 to: 9.5,
+                size: 0.8,
             }],
         );
         assert!(g2.contains("split=3[z0src][z1src][face0src]"), "{g2}");
@@ -1301,11 +1315,11 @@ mod tests {
             "the face low in the box: the cut follows it down: {g2}"
         );
         assert!(
-            g2.contains("[face0src]crop=iw*0.1550:ih*0.1470:iw*0.8450:ih*0.1265,scale=1080:576"),
-            "closer, still around the face (pushed in from the box's edge): {g2}"
+            g2.contains("[face0src]crop=iw*0.1187:ih*0.3000:iw*0.8813:ih*0.0000,scale=1080:1536"),
+            "the face big, at the share asked, cut around it (pushed in from the box's edge): {g2}"
         );
         assert!(
-            g2.contains("overlay=0:0:enable='between(t,7.00,9.50)'[lf0]"),
+            g2.contains("overlay=0:192:enable='between(t,7.00,9.50)'[lf0]"),
             "{g2}"
         );
         assert!(g.contains("sine=f=880"));
