@@ -121,6 +121,9 @@ fn open(home: &Home) -> Result<(Studio, Options)> {
             .context("the [studio] table of the config isn't valid")?,
         None => Settings::default(),
     };
+    for note in settings.notes(&home.config_file()) {
+        eprintln!("hive: {note}");
+    }
     let studio = Studio::new(home.studio_dir(), settings.llm()?, settings.transcriber()?)
         .with_clip_transcriber(settings.clip_transcriber()?);
     Ok((studio, settings.options()))

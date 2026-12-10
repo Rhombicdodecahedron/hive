@@ -11,7 +11,7 @@
 //! guidelines = "Hashtags: #gta6 #lasalle #gta6fr. Tutoie."
 //! ```
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +61,9 @@ pub struct Settings {
     pub review: Option<bool>,
     /// Make dark moments too (a horror game).
     pub keep_dark: Option<bool>,
+    /// Keys of the table that are none of the above, a typo most often: said, then ignored.
+    #[serde(flatten, skip_serializing)]
+    pub unknown: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -160,6 +163,31 @@ impl Settings {
         }
     }
 
+    /// What a person running hive should know about these settings, from `file`: where they
+    /// come from, keys that aren't settings, and a transcription left on this computer.
+    pub fn notes(&self, file: &Path) -> Vec<String> {
+        let file = file.display();
+        let mut out = vec![format!("studio settings from {file}")];
+        for k in self.unknown.keys() {
+            let hint = if k.contains("whisper") || k.contains("url") || k.contains("server") {
+                " (the whisper server's address is whisper_url)"
+            } else {
+                ""
+            };
+            out.push(format!(
+                "studio.{k} in {file} isn't a setting, ignored{hint}"
+            ));
+        }
+        let local = matches!(self.transcriber.as_deref().map(str::trim), Some("whisper"))
+            && self.whisper_url.is_none();
+        if local {
+            out.push(format!(
+                "transcribing on this computer: no studio.whisper_url in {file} (whisper_url = \"http://saturn:8178\" sends it to another one)"
+            ));
+        }
+        out
+    }
+
     pub fn options(&self) -> Options {
         let d = Options::default();
         Options {
@@ -172,5 +200,35 @@ impl Settings {
             review: self.review.unwrap_or(d.review),
             keep_dark: self.keep_dark.unwrap_or(d.keep_dark),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_misspelt_key_and_a_transcription_left_here_are_said() {
+        let s: Settings = serde_json::from_str(
+            r#"{"transcriber": "whisper", "whisper_model": "/m.bin", "whisper-url": "http://saturn:8178"}"#,
+        )
+        .unwrap();
+        let n = s.notes(Path::new("/h/config.toml"));
+        assert_eq!(n[0], "studio settings from /h/config.toml");
+        assert!(
+            n[1].starts_with("studio.whisper-url in /h/config.toml isn't a setting"),
+            "{n:?}"
+        );
+        assert!(
+            n[2].starts_with("transcribing on this computer: no studio.whisper_url"),
+            "{n:?}"
+        );
+
+        let ok: Settings = serde_json::from_str(
+            r#"{"transcriber": "whisper", "whisper_url": "http://saturn:8178"}"#,
+        )
+        .unwrap();
+        assert_eq!(ok.notes(Path::new("/c.toml")).len(), 1);
+        assert_eq!(ok.whisper_url.as_deref(), Some("http://saturn:8178"));
     }
 }

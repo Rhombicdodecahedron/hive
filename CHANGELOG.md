@@ -3,6 +3,12 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.8.2 (2026-12-11)
+
+- `hive clips` says which config file its `[studio]` settings come from, names a key there
+  that isn't a setting (a misspelt `whisper_url`), and says so when the transcription will run
+  on this computer for want of `whisper_url`.
+
 ## 0.8.1 (2026-12-10)
 
 - One camera on screen at a time: while the streamer's face or camera is shown big, the
