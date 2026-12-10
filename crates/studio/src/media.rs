@@ -422,7 +422,18 @@ impl Media {
             ])
             .arg(video);
         }
+        // never longer than the clip, its end card and a second: a filter gone wrong can't make
+        // an endless file
+        let most = segments.iter().map(Segment::len).sum::<f64>()
+            + layout.template.as_ref().map_or(0.0, |t| t.outro_seconds())
+            + if layout.stream.is_some() {
+                render::END_CARD
+            } else {
+                0.0
+            }
+            + 1.0;
         cmd.args(["-filter_complex", &graph, "-map", "[v]", "-map", "[aout]"])
+            .args(["-t", &format!("{most:.2}")])
             .args([
                 "-c:v",
                 "libx264",

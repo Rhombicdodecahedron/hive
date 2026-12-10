@@ -529,28 +529,26 @@ pub fn graph(
             last = format!("lb{k}");
         }
     }
-    g.push_str(&format!("[{last}]null"));
-    // a slow push in on the peaks: in over 0.4 s, held, out over 0.5 s
-    let zooms: Vec<String> = beats
+    // a push in on the peaks: the frame 12 % closer, faded in and out over it. Not zoompan:
+    // it ignores the timestamps it is given and, after an overlay, makes the clip endless
+    for (k, b) in beats
         .iter()
         .filter(|b| b.kind == "zoom")
-        .map(|b| {
-            format!(
-                "min(1,max(0,(it-{a:.2})/0.4))*min(1,max(0,({z:.2}-it)/0.5))",
-                a = b.from,
-                z = b.to
-            )
-        })
-        .collect();
-    if !zooms.is_empty() {
-        let z = zooms
-            .iter()
-            .skip(1)
-            .fold(zooms[0].clone(), |acc, x| format!("max({acc},{x})"));
+        .take(3)
+        .enumerate()
+    {
+        let (zw, zh) = (px(1.12, w), px(1.12, h));
         g.push_str(&format!(
-            ",zoompan=z='1+0.12*{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={w}x{h}:fps=30"
+            "[{last}]split=2[zm{k}][zs{k}];\
+             [zs{k}]scale={zw}:{zh},crop={w}:{h},format=yuva420p,fade=t=in:st={a:.2}:d=0.35:alpha=1,fade=t=out:st={z:.2}:d=0.4:alpha=1[zz{k}];\
+             [zm{k}][zz{k}]overlay=0:0:enable='between(t,{a:.2},{e:.2})'[lz{k}];",
+            a = b.from,
+            z = (b.to - 0.4).max(b.from),
+            e = b.to,
         ));
+        last = format!("lz{k}");
     }
+    g.push_str(&format!("[{last}]null"));
     // a jump scare: the picture shakes for a third of a second and flashes
     let scares: Vec<&Beat> = beats.iter().filter(|b| b.kind == "scare").collect();
     if !scares.is_empty() {
@@ -1164,7 +1162,11 @@ mod tests {
             None,
             Path::new("/tmp/fonts"),
             &[10.0],
-            &[],
+            &[Beat {
+                kind: "zoom".into(),
+                from: 4.0,
+                to: 6.0,
+            }],
         );
         assert!(g.contains("color=c=0x101418:s=1080x1920"), "{g}");
         assert!(
@@ -1193,6 +1195,11 @@ mod tests {
         assert!(
             g.contains(":enable='lt(t,3.50)'"),
             "the hook goes after 3.5 s: {g}"
+        );
+        // zoompan ignores timestamps and, after an overlay, makes an endless clip
+        assert!(
+            !g.contains("zoompan") && g.contains("overlay=0:0:enable='between(t,4.00,6.00)'"),
+            "{g}"
         );
     }
 

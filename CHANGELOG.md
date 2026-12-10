@@ -3,6 +3,14 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.5.1 (2026-12-10)
+
+- A clip with a zoom never ended: ffmpeg's zoompan, placed after an overlay, ignored the
+  timestamps and kept making frames, so `hive clips auto` seemed stuck on its first clip. The
+  zoom is now the frame 12 % closer, faded in and out over the peak.
+- Every clip's encode stops at its own length plus the end card and a second, whatever a
+  filter does.
+
 ## 0.5.0 (2026-12-10)
 
 - Picking moments hears the video: the loudness, second by second, marks where the sound
