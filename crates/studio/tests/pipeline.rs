@@ -152,10 +152,13 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
         {"segments": [["00:14.0", "00:29.0"]], "hook": "Le troisième", "caption": "Trois #gta6", "score": 4}
     ]});
     let (base, seen) = server(vec![
+        // a first look at the whole video
+        chat("A test card with a tone, nobody playing. Good moments: the booms."),
         chat(&format!("Voici :\n```json\n{moments}\n```")),
-        // the second look recuts the first from its setup to its reaction
+        // the second look recuts the first from its setup to its reaction, with its effects
         chat(
             r#"{"keep": true, "segments": [["00:01.0", "00:20.0"]], "hook": "Ça part en vrille",
+                "effects": [{"kind": "zoom", "at": "00:06.0"}, {"kind": "face", "at": "00:08.0", "until": "00:11.0"}, {"kind": "face", "at": "01:30.0"}],
                 "scores": {"hook": 8, "story": 8, "emotion": 7, "alone": 7}, "why": "setup, boum, reaction"}"#,
         ),
         chat(r#"{"keep": false, "why": "no payoff inside"}"#),
@@ -196,6 +199,22 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
         made[0].seconds
     );
     assert_eq!(made[1].moment.hook, "Le troisième");
+    let kinds: Vec<&str> = made[0]
+        .moment
+        .effects
+        .iter()
+        .map(|e| e.kind.as_str())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["zoom", "face"],
+        "placed by the second look, inside the clip"
+    );
+    assert_eq!(
+        std::fs::read_to_string(src.with_extension("about.txt")).unwrap(),
+        "A test card with a tone, nobody playing. Good moments: the booms.",
+        "the first look is kept for the next run"
+    );
     let probe = Command::new("ffprobe")
         .args([
             "-v",
@@ -223,11 +242,11 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
     let seen = seen.lock().unwrap();
     assert_eq!(
         seen.len(),
-        4,
-        "one pick, then one look per bright moment (the dark one never asked)"
+        5,
+        "a first look, one pick, then one look per bright moment (the dark one never asked)"
     );
     assert_eq!(seen[0]["url"], "/v1/chat/completions");
-    let pick = seen[0]["body"]["messages"][1]["content"][0]["text"]
+    let pick = seen[1]["body"]["messages"][1]["content"][0]["text"]
         .as_str()
         .unwrap();
     assert!(pick.contains("00:00.1 mot0 mot1"));
@@ -235,21 +254,23 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
         pick.contains("00:03.0 [viewers] a viewer clipped from here (20 s, 42 views): \"boum\""),
         "{pick}"
     );
+    let system = seen[1]["body"]["messages"][0]["content"].as_str().unwrap();
     assert!(
-        seen[0]["body"]["messages"][0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("[viewers]"),
+        system.contains("[viewers]"),
         "the LLM is told what the marks mean"
     );
-    let image = &seen[1]["body"]["messages"][1]["content"][0];
+    assert!(
+        system.contains("About this video (from a first look at it):\nA test card"),
+        "{system}"
+    );
+    let image = &seen[2]["body"]["messages"][1]["content"][0];
     assert!(
         image["image_url"]["url"]
             .as_str()
             .unwrap()
             .starts_with("data:image/png;base64,iVBOR")
     );
-    let look = seen[1]["body"]["messages"][1]["content"][1]["text"]
+    let look = seen[2]["body"]["messages"][1]["content"][1]["text"]
         .as_str()
         .unwrap();
     assert!(
@@ -437,6 +458,7 @@ fn a_clip_follows_its_template() {
         auto: false,
         picture: None,
         border: None,
+        face: None,
     };
     let t = Template {
         background: "#101418".into(),

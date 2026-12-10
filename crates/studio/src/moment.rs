@@ -63,8 +63,8 @@ pub struct Effect {
     pub until: Option<f64>,
 }
 
-/// The effects kept: known kinds, inside the clip's parts, three at most, and a camera shown big
-/// only twice (more is a different clip).
+/// The effects kept: known kinds, inside the clip's parts, four at most, and a camera shown big
+/// or a face pushed in on only twice each (more is a different clip).
 pub fn keep_effects(effects: Vec<Effect>, segments: &[Segment]) -> Vec<Effect> {
     let inside = |t: f64| {
         segments
@@ -74,10 +74,12 @@ pub fn keep_effects(effects: Vec<Effect>, segments: &[Segment]) -> Vec<Effect> {
     let mut out: Vec<Effect> = Vec::new();
     for e in effects {
         let kind = e.kind.trim().to_lowercase();
-        if !matches!(kind.as_str(), "zoom" | "cam" | "scare") || !inside(e.at) {
+        if !matches!(kind.as_str(), "zoom" | "cam" | "scare" | "face") || !inside(e.at) {
             continue;
         }
-        if kind == "cam" && out.iter().filter(|x| x.kind == "cam").count() >= 2 {
+        if matches!(kind.as_str(), "cam" | "face")
+            && out.iter().filter(|x| x.kind == kind).count() >= 2
+        {
             continue;
         }
         out.push(Effect {
@@ -85,7 +87,7 @@ pub fn keep_effects(effects: Vec<Effect>, segments: &[Segment]) -> Vec<Effect> {
             until: e.until.filter(|&u| u > e.at),
             ..e
         });
-        if out.len() == 3 {
+        if out.len() == 4 {
             break;
         }
     }
@@ -173,6 +175,8 @@ pub struct Story {
     /// hook, story, emotion, alone: 0 to 10 each; None: not scored.
     pub scores: Option<[f64; 4]>,
     pub why: String,
+    /// The edit's effects, placed from what the frames show; None: left as proposed.
+    pub effects: Option<Vec<Effect>>,
 }
 
 impl Story {
@@ -215,6 +219,10 @@ pub fn parse_story(answer: &str) -> Option<Story> {
             .unwrap_or("")
             .trim()
             .to_owned(),
+        effects: v
+            .get("effects")
+            .and_then(Value::as_array)
+            .map(|l| effects(l)),
     })
 }
 
@@ -267,19 +275,21 @@ fn moment(v: &Value) -> Option<Moment> {
         effects: v
             .get("effects")
             .and_then(Value::as_array)
-            .map(|list| {
-                list.iter()
-                    .filter_map(|e| {
-                        Some(Effect {
-                            kind: e.get("kind")?.as_str()?.to_owned(),
-                            at: time(e.get("at")?)?,
-                            until: e.get("until").and_then(time),
-                        })
-                    })
-                    .collect()
-            })
+            .map(|list| effects(list))
             .unwrap_or_default(),
     })
+}
+
+fn effects(list: &[Value]) -> Vec<Effect> {
+    list.iter()
+        .filter_map(|e| {
+            Some(Effect {
+                kind: e.get("kind")?.as_str()?.to_owned(),
+                at: time(e.get("at")?)?,
+                until: e.get("until").and_then(time),
+            })
+        })
+        .collect()
 }
 
 fn segment(v: &Value) -> Option<Segment> {

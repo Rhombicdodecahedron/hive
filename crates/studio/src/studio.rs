@@ -60,6 +60,8 @@ pub struct Notes {
     pub loud: bool,
     /// Viewers' clips or parts watched again.
     pub audience: bool,
+    /// What the video is, from a first look at it: its game, its mood, what a good moment is.
+    pub about: String,
 }
 
 impl Notes {
@@ -324,12 +326,73 @@ impl Studio {
             ));
         }
         transcript = chat::insert(&transcript, signals::lines(&clips, &replayed));
+        let about = match self.about(video, &transcript, &clips, say) {
+            Ok(a) => a,
+            Err(e) => {
+                say(&format!(
+                    "no first look at the video ({e}): picked without it"
+                ));
+                String::new()
+            }
+        };
         Ok(Notes {
             transcript,
             chat: chat.is_some(),
             loud: !peaks.is_empty(),
             audience: !clips.is_empty() || !replayed.is_empty(),
+            about,
         })
+    }
+
+    /// What the video is (its game, its mood, what a good moment is in it), from frames across
+    /// it, its title and its start: kept in `<video>.about.txt`. Empty without an LLM.
+    pub fn about(
+        &self,
+        video: &Path,
+        transcript: &str,
+        clips: &[signals::ViewerClip],
+        say: &dyn Fn(&str),
+    ) -> Result<String> {
+        let kept = video.with_extension("about.txt");
+        if let Ok(text) = fs::read_to_string(&kept) {
+            return Ok(text);
+        }
+        let Some(llm) = self.llm.as_ref() else {
+            return Ok(String::new());
+        };
+        say(&format!("asking {} what the video is about", llm.name()));
+        let duration = self.media.duration(video)?;
+        let times: Vec<f64> = (0..6)
+            .map(|i| duration * (0.08 + 0.168 * i as f64))
+            .collect();
+        let sheet = self.media.work_file("about.png")?;
+        self.media.grid(video, &times, 3, 480, 270, &sheet)?;
+        let png = fs::read(&sheet).map_err(|e| Error::read(&sheet, e))?;
+        let start: String = transcript.chars().take(4000).collect();
+        let viewers: Vec<&str> = clips
+            .iter()
+            .take(10)
+            .map(|c| c.title.as_str())
+            .filter(|t| !t.trim().is_empty())
+            .collect();
+        let text = format!(
+            "Title: {}\n{}How it starts:\n{start}",
+            Self::title(video),
+            if viewers.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "Titles of clips its viewers made: {}\n",
+                    viewers.join(" | ")
+                )
+            }
+        );
+        let about = llm
+            .ask(prompt::ABOUT_SYSTEM, &[Part::Png(png), Part::Text(text)])?
+            .trim()
+            .to_owned();
+        fs::write(&kept, &about).map_err(|e| Error::write(&kept, e))?;
+        Ok(about)
     }
 
     pub fn moments_from(
@@ -354,6 +417,12 @@ impl Studio {
         }
         if notes.audience {
             system = format!("{system}\n\n{}", prompt::SIGNALS);
+        }
+        if !notes.about.trim().is_empty() {
+            system = format!(
+                "{system}\n\nAbout this video (from a first look at it):\n{}",
+                notes.about.trim()
+            );
         }
         let windows = windows(&notes.transcript, WINDOW_CHARS);
         let mut found = Vec::new();
@@ -530,8 +599,15 @@ impl Studio {
             } else {
                 prompt::STORY_SYSTEM.to_owned()
             };
-            let text =
-                prompt::story_user(&m, from, to, &notes.between(from, to), opts.min, opts.max);
+            let text = prompt::story_user(
+                &m,
+                from,
+                to,
+                &notes.between(from, to),
+                &notes.about,
+                opts.min,
+                opts.max,
+            );
             let answer = llm.ask(&system, &[Part::Png(png), Part::Text(text)])?;
             let Some(story) = moment::parse_story(&answer) else {
                 say(&format!(
@@ -558,6 +634,9 @@ impl Studio {
             }
             if !story.why.is_empty() {
                 better.why = story.why.clone();
+            }
+            if let Some(effects) = &story.effects {
+                better.effects = crate::moment::keep_effects(effects.clone(), &better.segments);
             }
             // the second look's scores rank the clips; a first pass score is out of 10 too
             better.score = story.score().unwrap_or(better.score);
@@ -617,6 +696,68 @@ impl Studio {
             n => format!("{n} cameras: side by side on top"),
         });
         Ok(cams)
+    }
+
+    /// Where the face is in each camera of the template (cam, guest): the clip keeps it in the
+    /// middle of its place and can push in on it. The LLM looks once per camera box, kept in
+    /// `<video>.faces.json`; without an LLM, the cameras stay centred on their box.
+    pub fn find_faces(
+        &self,
+        video: &Path,
+        t: &mut crate::template::Template,
+        say: &dyn Fn(&str),
+    ) -> Result<()> {
+        let size = self.media.size(video)?;
+        t.video_size = Some(size);
+        let Some(llm) = self.llm.as_ref() else {
+            return Ok(());
+        };
+        let kept = video.with_extension("faces.json");
+        let mut known: std::collections::BTreeMap<String, Option<[f64; 2]>> =
+            fs::read_to_string(&kept)
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default();
+        let duration = self.media.duration(video)?;
+        let mut asked = false;
+        for z in t.zones.iter_mut() {
+            let Some(src) = z.source.filter(|_| z.picture.is_none() && z.name != "game") else {
+                continue;
+            };
+            let key = format!("{:.4},{:.4},{:.4},{:.4}", src[0], src[1], src[2], src[3]);
+            if !known.contains_key(&key) {
+                say(&format!(
+                    "asking {} where the face is in the {} camera",
+                    llm.name(),
+                    z.name
+                ));
+                let (bw, bh) = (src[2] * f64::from(size.0), src[3] * f64::from(size.1));
+                let tile_h = ((360.0 * bh / bw.max(1.0)) as u32).clamp(120, 640) / 2 * 2;
+                let sheet = self.media.work_file("faces.png")?;
+                let times: Vec<f64> = [0.2, 0.5, 0.8].iter().map(|f| duration * f).collect();
+                self.media
+                    .grid_of(video, &times, Some(src), 3, 360, tile_h, &sheet)?;
+                let png = fs::read(&sheet).map_err(|e| Error::read(&sheet, e))?;
+                let answer = llm.ask(
+                    prompt::FACE_SYSTEM,
+                    &[
+                        Part::Png(png),
+                        Part::Text("Where is the face in this camera picture?".into()),
+                    ],
+                )?;
+                known.insert(key.clone(), parse_face(&answer));
+                asked = true;
+            }
+            z.face = known
+                .get(&key)
+                .copied()
+                .flatten()
+                .map(|[fx, fy]| [src[0] + fx * src[2], src[1] + fy * src[3]]);
+        }
+        if asked && let Ok(text) = serde_json::to_string(&known) {
+            fs::write(&kept, text).map_err(|e| Error::write(&kept, e))?;
+        }
+        Ok(())
     }
 
     /// Cut the clip.
@@ -718,6 +859,16 @@ fn back_in_source(words: Vec<Word>, parts: &[(f64, f64)]) -> Vec<Word> {
 
 /// The boxes in the LLM's answer that make sense as cameras; anything else is dropped rather
 /// than guessed.
+/// The face's point in a camera picture, fractions of it; None: no face, or nonsense.
+fn parse_face(answer: &str) -> Option<[f64; 2]> {
+    let start = answer.find('{')?;
+    let end = answer.rfind('}')?;
+    let v: Value = serde_json::from_str(answer.get(start..=end)?).ok()?;
+    let p = v.get("face")?.as_array()?;
+    let (x, y) = (p.first()?.as_f64()?, p.get(1)?.as_f64()?);
+    ((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)).then_some([x, y])
+}
+
 pub fn parse_cams(answer: &str) -> Vec<[f64; 4]> {
     let (Some(a), Some(b)) = (answer.find('{'), answer.rfind('}')) else {
         return Vec::new();

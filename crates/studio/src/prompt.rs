@@ -97,8 +97,13 @@ tension, awe) and alone (makes sense without the rest of the video). Drop it (ke
 the payoff isn't inside, when nothing visible or audible happens, when a menu, map, \
 inventory or loading screen fills it, or when it only makes sense with the rest of the video.
 
+Place the edit's effects from what the frames show (see below): when the streamer looks into \
+the camera or reacts, a \"face\"; on the game's peak, a \"zoom\"; on a jump scare, a \
+\"scare\". Times are those of the video.
+
 Answer with JSON only:
 {\"keep\": true|false, \"segments\": [[\"mm:ss.s\", \"mm:ss.s\"]], \"hook\": \"…\", \
+\"effects\": [{\"kind\": \"zoom|face|cam|scare\", \"at\": \"mm:ss.s\", \"until\": \"mm:ss.s\"}], \
 \"beats\": {\"setup\": \"mm:ss.s\", \"payoff\": \"mm:ss.s\", \"reaction_end\": \"mm:ss.s\"}, \
 \"scores\": {\"hook\": 0-10, \"story\": 0-10, \"emotion\": 0-10, \"alone\": 0-10}, \
 \"why\": \"one sentence: the story, or why it is dropped\"}
@@ -109,11 +114,26 @@ written on top of the clip, in the video's language, under 60 characters, naming
 pub const STORY_DARK_OK: &str = "\
 The game is dark on purpose (a horror game): never drop a moment for being dark.";
 
-pub fn story_user(m: &Moment, from: f64, to: f64, transcript: &str, min: f64, max: f64) -> String {
+#[allow(clippy::too_many_arguments)]
+pub fn story_user(
+    m: &Moment,
+    from: f64,
+    to: f64,
+    transcript: &str,
+    about: &str,
+    min: f64,
+    max: f64,
+) -> String {
     format!(
-        "The first pass proposed: \"{}\" ({}), parts {}. {}\n\
+        "{}The first pass proposed: \"{}\" ({}), parts {}. {}\n\
          The clip must last {min:.0} to {max:.0} seconds in all.\n\n\
+         {EFFECTS}\n\n\
          The frames go from {} to {}. What is said there:\n{}",
+        if about.trim().is_empty() {
+            String::new()
+        } else {
+            format!("About this video: {}\n\n", about.trim())
+        },
         m.hook,
         if m.kind.is_empty() {
             "no kind given"
@@ -134,12 +154,16 @@ pub fn story_user(m: &Moment, from: f64, to: f64, transcript: &str, min: f64, ma
 
 /// What the edit can do at a moment's high points: asked with every moment.
 pub const EFFECTS: &str = "\
-Effects, for the edit: 0 to 3 a moment, none rather than a wrong one, each at a time inside \
-its parts. \"zoom\": a slow push in on the peak, at the instant it lands (until: when it is \
-over, 2 s by default). \"cam\": the streamer's camera shown big while they react, from the \
-reaction's first second to its last (a stream with a face cam only). \"scare\": a short \
-shake and flash, exactly on a jump scare or a scream (a [loud] line), never elsewhere. \
-Leave \"effects\" empty for a moment with no clear peak.";
+Effects, for the edit: 0 to 4 a moment, none rather than a wrong one, each at a time inside \
+its parts. \"zoom\": a slow push in on the game at the peak, the instant it lands (until: when \
+it is over, 2 s by default). \"face\": the streamer's camera pushes in on their face while they \
+react to what happened, look into the camera, laugh, scream or say something to the viewers \
+(a stream with a face cam only; until: when the reaction ends, 2.5 s by default). \"cam\": \
+the camera shown big in the middle for a long reaction (3 s by default). \"scare\": a short \
+shake and flash, exactly on a jump scare or a scream (a [loud] line), never elsewhere. Match \
+them to the story: a horror game's scare gets \"scare\" then \"face\" on the scream; a fail \
+gets \"zoom\" on it then \"face\" on the reaction. Leave \"effects\" empty for a moment \
+with no clear peak.";
 
 /// `rules` empty: [`RULES`].
 pub fn pick_system(rules: &str, guidelines: &str) -> String {
@@ -201,6 +225,25 @@ boxes that sit in the same place in most of the frames, tight around the camera'
 at most 3. Answer with JSON only: {\"cams\": [[x, y, w, h]]}, each a fraction (0 to 1) of \
 the frame's width and height, x and y its top-left corner; {\"cams\": []} when there is \
 none.";
+
+/// A first look at the whole video: what it is, so every later question knows the game, its
+/// mood and what a good moment is in it (a scare in a horror game, a clutch in a shooter).
+pub const ABOUT_SYSTEM: &str = "\
+You see frames taken across a long video (a live stream or a gaming video), its title and how \
+it starts. Say in 3 to 6 short lines: the game or activity and its genre (horror, shooter, \
+racing, slot machines, just chatting…), who plays and how many (a streamer alone, a duo, with \
+a face cam or not), the mood (scary, chaotic, chill, competitive) and what makes a moment \
+worth a short clip in this kind of video (in a horror game: the tension building, the jump \
+scares, the screams, running away; in a shooter: clutches, fails, trash talk). Plain text, \
+no JSON, no list markers.";
+
+/// Where the face is in a camera's picture: the clip keeps it in the middle, and can push in on it.
+pub const FACE_SYSTEM: &str = "\
+You see the same camera picture (a streamer's or a player's webcam) at three moments, side by \
+side. Where is the person's face in it: the point between their eyes, as fractions (0 to 1) of \
+ONE picture's width and height, from its top-left corner, where it sits most of the time? \
+With several people, the one closest to the camera. Answer with JSON only: \
+{\"face\": [x, y]}, or {\"face\": null} when no face shows.";
 
 pub const REVIEW_SYSTEM: &str = "\
 You check a clip before it is made, from frames taken across it (left to right, top to \

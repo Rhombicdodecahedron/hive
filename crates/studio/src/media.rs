@@ -123,6 +123,31 @@ impl Media {
             .map_err(|_| Error::read(video, "not a video ffprobe can read"))
     }
 
+    /// Width and height in pixels.
+    pub fn size(&self, video: &Path) -> Result<(u32, u32)> {
+        let out = self.run(
+            "ffprobe",
+            Command::new(&self.ffprobe)
+                .args([
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_entries",
+                    "stream=width,height",
+                    "-of",
+                    "csv=p=0",
+                ])
+                .arg(video),
+        )?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut n = text.trim().split(',').map(|v| v.trim().parse::<u32>());
+        match (n.next(), n.next()) {
+            (Some(Ok(w)), Some(Ok(h))) if w > 0 && h > 0 => Ok((w, h)),
+            _ => Err(Error::read(video, "a video without a picture size")),
+        }
+    }
+
     /// 16 kHz mono WAV, what transcribers want.
     pub fn audio(&self, video: &Path) -> Result<PathBuf> {
         let out = self.work_dir()?.join("audio.wav");
@@ -249,6 +274,21 @@ impl Media {
         h: u32,
         out: &Path,
     ) -> Result<()> {
+        self.grid_of(video, times, None, cols, w, h, out)
+    }
+
+    /// The same, of one box of the video (fractions x, y, w, h) when `part` says which.
+    #[allow(clippy::too_many_arguments)]
+    pub fn grid_of(
+        &self,
+        video: &Path,
+        times: &[f64],
+        part: Option<[f64; 4]>,
+        cols: usize,
+        w: u32,
+        h: u32,
+        out: &Path,
+    ) -> Result<()> {
         if times.is_empty() {
             return Err(Error::Input("no frame to show".into()));
         }
@@ -261,9 +301,12 @@ impl Media {
         let cols = times.len().min(cols.max(1));
         let rows = times.len().div_ceil(cols);
         let mut graph = String::new();
+        let crop = part
+            .map(|[x, y, pw, ph]| format!("crop=iw*{pw:.4}:ih*{ph:.4}:iw*{x:.4}:ih*{y:.4},"))
+            .unwrap_or_default();
         for (i, t) in times.iter().enumerate() {
             graph.push_str(&format!(
-                "[{i}:v]trim=end_frame=1,scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,drawtext=fontfile='{}':text='{}':x=6:y=6:fontsize={}:fontcolor=yellow:borderw=3:bordercolor=black[f{i}];",
+                "[{i}:v]trim=end_frame=1,{crop}scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,drawtext=fontfile='{}':text='{}':x=6:y=6:fontsize={}:fontcolor=yellow:borderw=3:bordercolor=black[f{i}];",
                 render::escape_path(&font),
                 clock(*t).replace(':', "\\:"),
                 (h / 11).max(14)

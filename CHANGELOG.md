@@ -3,6 +3,20 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.7.0 (2026-12-10)
+
+- A first look at the whole video before anything is picked: frames across it, its title and
+  its start tell the LLM what it is (the game and its genre, who plays, the mood) and what a
+  good moment is in it, a scare in a horror game, a clutch in a shooter. Kept in
+  `<video>.about.txt` and given to every later question.
+- The camera of a template (cam, guest) is cut around the face: the LLM finds it once per
+  camera box (`<video>.faces.json`), and the cut follows it instead of the middle of the box.
+- A new effect, "face": the camera pushes in on the streamer's face while they react, look into
+  the camera or scream. The second look now places the effects from the frames it sees (a
+  "scare" on the jump scare, then a "face" on the scream), four at most.
+- TikTok's made-up "@user…" handle right after switching accounts: TikTok is restarted once to
+  get the real one back before the post waits.
+
 ## 0.6.0 (2026-12-10)
 
 - What the audience already picked goes into the transcript the LLM reads: the clips the

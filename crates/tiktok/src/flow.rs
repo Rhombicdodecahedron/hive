@@ -521,8 +521,13 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         self.tap(&choice)?;
         let deadline = Instant::now() + App::secs(t.switch);
         let mut last = String::new();
+        // the made-up "@user…" handle shows most often right after a switch: the first look may
+        // restart TikTok once to get the real one back, as when reading the account
+        let mut may_restart = true;
         loop {
-            if let Some((_, now)) = self.profile_top(false)? {
+            let seen = self.profile_top(may_restart)?;
+            may_restart = false;
+            if let Some((_, now)) = seen {
                 if Handle::new(&now).ok().as_ref() == Some(handle) {
                     return Ok(());
                 }

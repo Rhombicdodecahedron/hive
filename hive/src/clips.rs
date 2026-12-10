@@ -172,6 +172,7 @@ fn template_of(
         let cams = studio.find_cams(video, say)?;
         t.place_cams(&cams);
     }
+    studio.find_faces(video, &mut t, say)?;
     t.checked().map_err(|e| anyhow!("the template: {e}"))
 }
 

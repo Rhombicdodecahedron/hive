@@ -30,6 +30,9 @@ pub struct Template {
     /// Where two parts of the video meet: "flash" (a short white flash and a soft whoosh, the
     /// default) or "none".
     pub cuts: String,
+    /// The source video's size in pixels, for a camera cut around a face; found by the studio.
+    #[serde(skip)]
+    pub video_size: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -51,6 +54,10 @@ pub struct Zone {
     /// Rounded look: a thin border around the place, as a hex colour.
     #[serde(default)]
     pub border: Option<String>,
+    /// Where the person's face is, as fractions of the video: the camera is cut around it. Found
+    /// by the studio, never saved.
+    #[serde(skip)]
+    pub face: Option<[f64; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -339,6 +346,7 @@ pub fn beats(effects: &[crate::moment::Effect], segments: &[crate::moment::Segme
             let by_itself = match e.kind.as_str() {
                 "scare" => 0.35,
                 "cam" => 3.0,
+                "face" => 2.5,
                 _ => 2.0,
             };
             let to = e
@@ -355,6 +363,27 @@ pub fn beats(effects: &[crate::moment::Effect], segments: &[crate::moment::Segme
             })
         })
         .collect()
+}
+
+/// The part of `src` (fractions of a video `size` big) to show in a place `aspect` wide (width
+/// over height, in pixels): as much of it as fits that shape, the face in the middle when there
+/// is one (pushed to an edge rather than out of the box), the middle of the box otherwise.
+/// `closer` below 1 cuts tighter around the face: a push in on it.
+pub fn fit(src: Rect, face: Option<[f64; 2]>, aspect: f64, size: (u32, u32), closer: f64) -> Rect {
+    let (vw, vh) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
+    let [x, y, w, h] = src;
+    let (bw, bh) = (w * vw, h * vh);
+    let (mut cw, mut ch) = if bw / bh > aspect {
+        (bh * aspect, bh)
+    } else {
+        (bw, bw / aspect)
+    };
+    cw *= closer;
+    ch *= closer;
+    let [fx, fy] = face.unwrap_or([x + w / 2.0, y + h / 2.0]);
+    let left = (fx * vw - cw / 2.0).clamp(x * vw, x * vw + bw - cw);
+    let top = (fy * vh - ch / 2.0).clamp(y * vh, y * vh + bh - ch);
+    [left / vw, top / vh, cw / vw, ch / vh]
 }
 
 fn px(f: f64, of: u32) -> u32 {
@@ -401,7 +430,17 @@ pub fn graph(
     } else {
         Vec::new()
     };
-    let splits = videos.len() + usize::from(blur) + bigs.len();
+    // a push in on the streamer's face, in the camera's own place, while they react
+    let cam_zone = videos
+        .iter()
+        .find(|z| z.name == "cam" && z.source.is_some());
+    let faces: Vec<&Beat> = if cam_zone.is_some() {
+        beats.iter().filter(|b| b.kind == "face").take(2).collect()
+    } else {
+        Vec::new()
+    };
+    let size = t.video_size.unwrap_or((1920, 1080));
+    let splits = videos.len() + usize::from(blur) + bigs.len() + faces.len();
     g.push_str(&format!("[vc]split={}", splits.max(1)));
     for i in 0..videos.len() {
         g.push_str(&format!("[z{i}src]"));
@@ -411,6 +450,9 @@ pub fn graph(
     }
     for k in 0..bigs.len() {
         g.push_str(&format!("[big{k}src]"));
+    }
+    for k in 0..faces.len() {
+        g.push_str(&format!("[face{k}src]"));
     }
     if splits == 0 {
         g.push_str("[unused]");
@@ -433,7 +475,8 @@ pub fn graph(
         let [x, y, zw, zh] = z.at;
         let (pw, ph) = (px(zw, w).max(2), px(zh, h).max(2));
         let crop = match z.source {
-            Some([sx, sy, sw, sh]) => {
+            Some(src) => {
+                let [sx, sy, sw, sh] = fit(src, z.face, f64::from(pw) / f64::from(ph), size, 1.0);
                 format!("crop=iw*{sw:.4}:ih*{sh:.4}:iw*{sx:.4}:ih*{sy:.4},")
             }
             None => String::new(),
@@ -508,9 +551,36 @@ pub fn graph(
         }
         last = "li".to_owned();
     }
-    if let Some(([sx, sy, sw, sh], border)) = &cam {
+    if let Some(z) = cam_zone {
+        let [x, y, zw, zh] = z.at;
+        let (pw, ph) = (px(zw, w).max(2), px(zh, h).max(2));
+        let src = z.source.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+        let [sx, sy, sw, sh] = fit(src, z.face, f64::from(pw) / f64::from(ph), size, 0.62);
+        let border = z
+            .border
+            .as_deref()
+            .and_then(hex)
+            .map(|c| format!(",drawbox=x=0:y=0:w=iw:h=ih:color={c}:t=6"))
+            .unwrap_or_default();
+        for (k, b) in faces.iter().enumerate() {
+            g.push_str(&format!(
+                "[face{k}src]crop=iw*{sw:.4}:ih*{sh:.4}:iw*{sx:.4}:ih*{sy:.4},scale={pw}:{ph}{border},format=yuva420p,\
+                 fade=t=in:st={a:.2}:d=0.3:alpha=1,fade=t=out:st={o:.2}:d=0.3:alpha=1[face{k}];\
+                 [{last}][face{k}]overlay={zx}:{zy}:enable='between(t,{a:.2},{e:.2})'[lf{k}];",
+                a = b.from,
+                o = (b.to - 0.3).max(b.from),
+                e = b.to,
+                zx = px(x, w),
+                zy = px(y, h),
+            ));
+            last = format!("lf{k}");
+        }
+    }
+    if let Some((src, border)) = &cam {
         // half the screen, in the middle, fading in and out
         let (bw, bh) = (w, px(0.42, h));
+        let face = cam_zone.and_then(|z| z.face);
+        let [sx, sy, sw, sh] = fit(*src, face, f64::from(bw) / f64::from(bh), size, 1.0);
         let by = (h - bh) / 2;
         let border = border
             .as_deref()
@@ -1081,6 +1151,31 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_camera_is_cut_around_the_face_and_closer_for_a_push_in() {
+        // a 1920x1080 video, its webcam the right third of the top: 640x324 px
+        let src = [2.0 / 3.0, 0.0, 1.0 / 3.0, 0.3];
+        let square = |r: Rect| (r[2] * 1920.0 / (r[3] * 1080.0) * 100.0).round() / 100.0;
+        // a square place: 324x324 of it, the face at 80 % across stays inside the box
+        let r = fit(src, Some([0.94, 0.15]), 1.0, (1920, 1080), 1.0);
+        assert_eq!(square(r), 1.0);
+        assert!(
+            (r[0] * 1920.0 + r[2] * 1920.0 - 1920.0).abs() < 1.0,
+            "pushed to the box's edge: {r:?}"
+        );
+        // the face in the middle: centred on it
+        let mid = fit(src, Some([0.8, 0.15]), 1.0, (1920, 1080), 1.0);
+        assert!(((mid[0] + mid[2] / 2.0) - 0.8).abs() < 1e-9, "{mid:?}");
+        // no face: the middle of the box, as before
+        let none = fit(src, None, 1.0, (1920, 1080), 1.0);
+        assert!(((none[0] + none[2] / 2.0) - (src[0] + src[2] / 2.0)).abs() < 1e-9);
+        let closer = fit(src, Some([0.8, 0.15]), 1.0, (1920, 1080), 0.62);
+        assert!(
+            (closer[2] - mid[2] * 0.62).abs() < 1e-9
+                && ((closer[0] + closer[2] / 2.0) - 0.8).abs() < 1e-9
+        );
+    }
+
     fn zone(name: &str, at: Rect) -> Zone {
         Zone {
             name: name.into(),
@@ -1089,6 +1184,7 @@ mod tests {
             auto: false,
             picture: None,
             border: None,
+            face: None,
         }
     }
 
@@ -1174,11 +1270,44 @@ mod tests {
             "the game fills its place: {g}"
         );
         assert!(
-            g.contains("crop=iw*0.2500:ih*0.3000:iw*0.7500:ih*0.0000,scale=1080:576"),
-            "{g}"
+            g.contains("crop=iw*0.2500:ih*0.2370:iw*0.7500:ih*0.0315,scale=1080:576"),
+            "the camera cut to its place's shape, in the middle without a face: {g}"
         );
         assert!(g.contains("[l0][z1]overlay=0:0[l1]"), "{g}");
         assert!(g.contains("drawbox=x=0:y=0:w=iw:h=ih:color=0x9146FF"));
+
+        // the face found in the camera: cut around it, and pushed in on while they react
+        let mut faced = t.clone();
+        faced.zones[1].face = Some([0.95, 0.2]);
+        let mut g2 = String::from("[v0][a0]concat=n=1:v=1:a=1[vc][ac];");
+        graph(
+            &mut g2,
+            &faced,
+            &Layout::default(),
+            12.0,
+            &["/tmp/h0.txt"],
+            None,
+            Path::new("/tmp/fonts"),
+            &[],
+            &[Beat {
+                kind: "face".into(),
+                from: 7.0,
+                to: 9.5,
+            }],
+        );
+        assert!(g2.contains("split=3[z0src][z1src][face0src]"), "{g2}");
+        assert!(
+            g2.contains("crop=iw*0.2500:ih*0.2370:iw*0.7500:ih*0.0630,scale=1080:576"),
+            "the face low in the box: the cut follows it down: {g2}"
+        );
+        assert!(
+            g2.contains("[face0src]crop=iw*0.1550:ih*0.1470:iw*0.8450:ih*0.1265,scale=1080:576"),
+            "closer, still around the face (pushed in from the box's edge): {g2}"
+        );
+        assert!(
+            g2.contains("overlay=0:0:enable='between(t,7.00,9.50)'[lf0]"),
+            "{g2}"
+        );
         assert!(g.contains("sine=f=880"));
         assert!(g.ends_with("[aout]"));
         assert!(g.contains("fontfile='/tmp/fonts/Poppins-ExtraBold.ttf'"));
