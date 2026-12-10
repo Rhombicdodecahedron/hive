@@ -3,6 +3,18 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.6.0 (2026-12-10)
+
+- What the audience already picked goes into the transcript the LLM reads: the clips the
+  stream's viewers made on Twitch (`<video>.clips.json`) and the parts of a YouTube video
+  watched again the most (the heatmap in `<video>.meta.json`), like the chat's reactions.
+- A second look at each moment before it is made: the LLM sees frames across it and around it
+  (from 20 s before to 15 s after) with what was said and done there, keeps it only when it
+  tells a story whose payoff is inside, cuts it again from its setup to the reaction, and
+  scores its hook, story, emotion and whether it stands alone. Moments under 5.5/10 are left
+  out, the best are made first. It replaces the old frame check (one LLM call a moment, 16 at
+  most).
+
 ## 0.5.2 (2026-12-10)
 
 - A video longer than 15 minutes is transcribed ten minutes at a time, saying "transcribing

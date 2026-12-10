@@ -163,6 +163,61 @@ impl Moment {
     }
 }
 
+/// What the second look, with the frames, decided about a moment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Story {
+    pub keep: bool,
+    /// Where to cut it now that its beats are seen; empty: as first proposed.
+    pub segments: Vec<Segment>,
+    pub hook: String,
+    /// hook, story, emotion, alone: 0 to 10 each; None: not scored.
+    pub scores: Option<[f64; 4]>,
+    pub why: String,
+}
+
+impl Story {
+    /// The four scores averaged, 0 to 10.
+    pub fn score(&self) -> Option<f64> {
+        self.scores.map(|s| s.iter().sum::<f64>() / 4.0)
+    }
+}
+
+/// The answer of the second look. Unreadable: kept as it was, so a confused answer never
+/// loses a moment the first pass liked.
+pub fn parse_story(answer: &str) -> Option<Story> {
+    let v = extract_json(answer)?;
+    let num = |k: &str| {
+        v.get("scores")
+            .and_then(|s| s.get(k))
+            .and_then(time)
+            .unwrap_or(5.0)
+            .clamp(0.0, 10.0)
+    };
+    Some(Story {
+        keep: v.get("keep").and_then(Value::as_bool).unwrap_or(true),
+        segments: match v.get("segments") {
+            Some(Value::Array(parts)) => parts.iter().filter_map(segment).collect(),
+            _ => vec![],
+        },
+        hook: v
+            .get("hook")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned(),
+        scores: v
+            .get("scores")
+            .is_some_and(Value::is_object)
+            .then(|| [num("hook"), num("story"), num("emotion"), num("alone")]),
+        why: v
+            .get("why")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned(),
+    })
+}
+
 /// Parts written by a person: `12:03-12:30,13:10.5-13:20`.
 pub fn parse_segments(text: &str) -> Result<Vec<Segment>> {
     let segs: Option<Vec<Segment>> = text
@@ -267,6 +322,22 @@ fn extract_json(text: &str) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_second_look_says_where_the_story_is_and_how_good() {
+        let s = super::parse_story(
+            r#"Here: {"keep": true, "segments": [["12:01.5", "12:20"], [740, 752.5]], "hook": "Il croyait la porte fermée…",
+               "scores": {"hook": 8, "story": 9, "emotion": 7, "alone": 6}, "why": "setup, scare, scream"}"#,
+        )
+        .unwrap();
+        assert!(s.keep);
+        assert_eq!(s.segments.len(), 2);
+        assert_eq!(s.segments[0].start, 721.5);
+        assert_eq!(s.score(), Some(7.5));
+        let dropped = super::parse_story(r#"{"keep": false, "why": "a menu"}"#).unwrap();
+        assert!(!dropped.keep && dropped.segments.is_empty() && dropped.score().is_none());
+        assert!(super::parse_story("no idea").is_none());
+    }
+
     use super::*;
 
     #[test]

@@ -138,16 +138,30 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
     }
     let dir = temp("auto");
     let src = video(&dir);
+    // a viewer clipped the start of the stream
+    std::fs::write(
+        src.with_extension("clips.json"),
+        r#"[{"t": 3, "duration": 20, "views": 42, "title": "boum"}]"#,
+    )
+    .unwrap();
     let moments = json!({"moments": [
         {"segments": [["00:02.0", "00:12.0"], ["00:30.0", "00:38.0"]], "hook": "Quand ça part en vrille dans GTA 6 ?", "caption": "Boum 💥 #gta6 #fail", "kind": "fail", "why": "it explodes", "score": 9},
         {"segments": [["01:02.0", "01:19.0"]], "hook": "La nuit noire", "caption": "On voit rien #gta6", "score": 8},
         {"segments": [["00:40.0", "00:56.0"]], "hook": "Le deuxième", "caption": "Deux #gta6", "score": 6},
-        {"segments": [["00:41.0", "00:55.0"]], "hook": "Le même", "caption": "doublon", "score": 5}
+        {"segments": [["00:41.0", "00:55.0"]], "hook": "Le même", "caption": "doublon", "score": 5},
+        {"segments": [["00:14.0", "00:29.0"]], "hook": "Le troisième", "caption": "Trois #gta6", "score": 4}
     ]});
     let (base, seen) = server(vec![
         chat(&format!("Voici :\n```json\n{moments}\n```")),
-        chat(r#"{"keep": true, "reason": "something happens"}"#),
-        chat(r#"{"keep": true, "reason": "fine"}"#),
+        // the second look recuts the first from its setup to its reaction
+        chat(
+            r#"{"keep": true, "segments": [["00:01.0", "00:20.0"]], "hook": "Ça part en vrille",
+                "scores": {"hook": 8, "story": 8, "emotion": 7, "alone": 7}, "why": "setup, boum, reaction"}"#,
+        ),
+        chat(r#"{"keep": false, "why": "no payoff inside"}"#),
+        chat(
+            r#"{"keep": true, "scores": {"hook": 6, "story": 6, "emotion": 6, "alone": 6}, "why": "fine"}"#,
+        ),
     ]);
     let llm: Box<dyn Llm> = Box::new(OpenAi::new(
         &format!("{base}/v1"),
@@ -169,17 +183,19 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
     assert_eq!(
         made.len(),
         2,
-        "two clips: the dark one and the duplicate are left out"
+        "two clips: the dark one, the duplicate and the one without a payoff are left out"
     );
     assert_eq!(
         made[0].file.file_name().unwrap(),
-        "01-quand-ca-part-en-vrille-dans-gta-6.mp4"
+        "01-ca-part-en-vrille.mp4",
+        "the best of the second look first, with its hook"
     );
     assert!(
-        (made[0].seconds - 18.0).abs() < 1.5,
-        "two parts, about 18 s: {}",
+        (made[0].seconds - 19.0).abs() < 1.5,
+        "cut again from its setup to its reaction, about 19 s: {}",
         made[0].seconds
     );
+    assert_eq!(made[1].moment.hook, "Le troisième");
     let probe = Command::new("ffprobe")
         .args([
             "-v",
@@ -196,7 +212,7 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "1080,1920");
     let captions = std::fs::read_to_string(out.join("captions.md")).unwrap();
-    assert!(captions.contains("## 01-quand-ca-part-en-vrille-dans-gta-6.mp4\nBoum 💥 #gta6 #fail"));
+    assert!(captions.contains("## 01-ca-part-en-vrille.mp4\nBoum 💥 #gta6 #fail"));
     assert!(out.join("moments.json").is_file());
 
     assert_eq!(
@@ -205,13 +221,26 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
         "each clip's parts are transcribed again, together: one request per clip"
     );
     let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 3, "one pick, then one look per bright moment");
+    assert_eq!(
+        seen.len(),
+        4,
+        "one pick, then one look per bright moment (the dark one never asked)"
+    );
     assert_eq!(seen[0]["url"], "/v1/chat/completions");
+    let pick = seen[0]["body"]["messages"][1]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(pick.contains("00:00.1 mot0 mot1"));
     assert!(
-        seen[0]["body"]["messages"][1]["content"][0]["text"]
+        pick.contains("00:03.0 [viewers] a viewer clipped from here (20 s, 42 views): \"boum\""),
+        "{pick}"
+    );
+    assert!(
+        seen[0]["body"]["messages"][0]["content"]
             .as_str()
             .unwrap()
-            .contains("00:00.1 mot0 mot1")
+            .contains("[viewers]"),
+        "the LLM is told what the marks mean"
     );
     let image = &seen[1]["body"]["messages"][1]["content"][0];
     assert!(
@@ -219,6 +248,13 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
             .as_str()
             .unwrap()
             .starts_with("data:image/png;base64,iVBOR")
+    );
+    let look = seen[1]["body"]["messages"][1]["content"][1]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        look.contains("The frames go from 00:00.0 to 00:53.0") && look.contains("[viewers]"),
+        "{look}"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

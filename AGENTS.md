@@ -20,7 +20,8 @@ screen, and TikTok's app driven step by step like a person would.
 - `crates/studio` (`hive-studio`, behind the binary's `studio` feature): long video in,
   vertical clips out. Words (`words.rs`, `transcribe.rs`: ElevenLabs, whisper.cpp), the
   LLM port and its adapters (`llm.rs`: OpenAI-compatible, Anthropic), what the LLM is asked
-  (`prompt.rs`), moments and their checks (`moment.rs`), ffmpeg (`media.rs`) and the look of
+  (`prompt.rs`), moments and the second look's verdict (`moment.rs`), the audience's
+  signals beside a video (`signals.rs`: viewers' clips, parts watched again), ffmpeg (`media.rs`) and the look of
   a clip (`render.rs`), and the pipeline (`studio.rs`). `tests/pipeline.rs` runs it against a
   made-up video and a pretend LLM server (skipped without ffmpeg).
 - `hive/` (the `hive` binary): the CLI (`main.rs`), one post end to end on the right phone with

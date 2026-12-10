@@ -3,9 +3,12 @@
 //! The pipeline, each step usable on its own:
 //!
 //! 1. words: a word-timed transcript (`<video>.words.json`), from ElevenLabs or whisper.cpp;
-//! 2. moments: an LLM reads the transcript and proposes the moments worth a clip;
-//! 3. check: frames of each moment, judged black or not by their brightness (unless keep_dark), and by the LLM
-//!    when it can see pictures (menus, maps, nothing happening);
+//! 2. moments: an LLM reads the transcript, with the chat's reactions, the viewers' clips, the
+//!    parts watched again and the loud moments written in, and proposes moments worth a clip;
+//! 3. judge: each moment's frames, black or not by their brightness (unless keep_dark); then,
+//!    when the LLM can see pictures, a second look at the frames around it and what was said and
+//!    done by the audience there: kept when it tells a story, cut from its setup to its reaction,
+//!    scored;
 //! 4. render: ffmpeg cuts the parts, stacks them 9:16 over a blurred copy, writes the hook on
 //!    top and the words underneath, as they are said.
 //!
@@ -23,6 +26,7 @@ pub mod moment;
 pub mod prompt;
 pub mod render;
 mod settings;
+pub mod signals;
 mod studio;
 pub mod template;
 pub mod transcribe;
@@ -32,6 +36,6 @@ pub use error::{Error, Result};
 pub use llm::{Llm, Part};
 pub use moment::{Moment, Segment};
 pub use settings::Settings;
-pub use studio::{Made, Options, Studio, Verdict, slug, write_caption};
+pub use studio::{Made, Notes, Options, Studio, Verdict, slug, write_caption};
 pub use transcribe::Transcriber;
 pub use words::Word;

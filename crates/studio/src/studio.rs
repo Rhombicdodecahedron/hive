@@ -13,6 +13,7 @@ use crate::media::Media;
 use crate::moment::{self, Moment, Segment};
 use crate::prompt;
 use crate::render::Layout;
+use crate::signals;
 use crate::transcribe::Transcriber;
 use crate::words::{self, Word};
 use crate::{Error, Result};
@@ -50,6 +51,44 @@ impl Default for Options {
         }
     }
 }
+
+/// The transcript as the LLM reads it, and what was written into it.
+#[derive(Debug, Clone)]
+pub struct Notes {
+    pub transcript: String,
+    pub chat: bool,
+    pub loud: bool,
+    /// Viewers' clips or parts watched again.
+    pub audience: bool,
+}
+
+impl Notes {
+    /// Its lines between two times of the video.
+    pub fn between(&self, from: f64, to: f64) -> String {
+        let mut out = String::new();
+        for line in self.transcript.lines() {
+            let t = line
+                .split_whitespace()
+                .next()
+                .and_then(crate::words::parse_clock);
+            if t.is_some_and(|t| t >= from && t <= to) {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        out
+    }
+}
+
+/// Seen from this much before a moment to this much after it, for its setup and its reaction.
+const BEFORE: f64 = 20.0;
+const AFTER: f64 = 15.0;
+/// At most this many frames in the second look's picture, a few seconds apart.
+const STORY_FRAMES: usize = 24;
+/// Below this average of the second look's scores (0 to 10), a moment is left out.
+const STORY_BAR: f64 = 5.5;
+/// The second look costs one LLM call a moment: at most this many are looked at.
+const JUDGED: usize = 16;
 
 /// Whether a moment is worth making, and why not.
 #[derive(Debug, Clone, Serialize)]
@@ -238,12 +277,13 @@ impl Studio {
         opts: &Options,
         say: &dyn Fn(&str),
     ) -> Result<Vec<Moment>> {
-        let llm = self.llm.as_ref().ok_or_else(|| {
-            Error::Setup("no LLM set up: set studio.llm in hive's config, or let an MCP client pick the moments (hive_transcript, hive_frames, hive_make_clip)".into())
-        })?;
-        let duration = self.media.duration(video)?;
-        let title = Self::title(video);
-        let system = prompt::pick_system(&opts.rules, &opts.guidelines);
+        let notes = self.notes(video, words, say)?;
+        self.moments_from(video, &notes, opts, say)
+    }
+
+    /// The transcript with what the audience and the sound say written in: the chat's
+    /// reactions, the viewers' clips, the parts watched again, the loud moments.
+    pub fn notes(&self, video: &Path, words: &[Word], say: &dyn Fn(&str)) -> Result<Notes> {
         let mut transcript = words::transcript(words);
         let chat = chat::load(video);
         if let Some(msgs) = &chat {
@@ -272,15 +312,50 @@ impl Studio {
             ));
             transcript = chat::insert(&transcript, loud::lines(&peaks));
         }
+        let clips = signals::viewer_clips(video);
+        let replayed = signals::replayed(video);
+        if !clips.is_empty() {
+            say(&format!("{} clips made by the viewers", clips.len()));
+        }
+        if !replayed.is_empty() {
+            say(&format!(
+                "{} parts watched again on YouTube",
+                replayed.len()
+            ));
+        }
+        transcript = chat::insert(&transcript, signals::lines(&clips, &replayed));
+        Ok(Notes {
+            transcript,
+            chat: chat.is_some(),
+            loud: !peaks.is_empty(),
+            audience: !clips.is_empty() || !replayed.is_empty(),
+        })
+    }
+
+    pub fn moments_from(
+        &self,
+        video: &Path,
+        notes: &Notes,
+        opts: &Options,
+        say: &dyn Fn(&str),
+    ) -> Result<Vec<Moment>> {
+        let llm = self.llm.as_ref().ok_or_else(|| {
+            Error::Setup("no LLM set up: set studio.llm in hive's config, or let an MCP client pick the moments (hive_transcript, hive_frames, hive_make_clip)".into())
+        })?;
+        let duration = self.media.duration(video)?;
+        let title = Self::title(video);
         // said here rather than in the rules, so a prompt of an account's own keeps them
-        let mut system = system;
-        if !peaks.is_empty() {
+        let mut system = prompt::pick_system(&opts.rules, &opts.guidelines);
+        if notes.loud {
             system = format!("{system}\n\n{}", prompt::LOUD);
         }
-        if chat.is_some() {
+        if notes.chat {
             system = format!("{system}\n\n{}", prompt::STREAM);
         }
-        let windows = windows(&transcript, WINDOW_CHARS);
+        if notes.audience {
+            system = format!("{system}\n\n{}", prompt::SIGNALS);
+        }
+        let windows = windows(&notes.transcript, WINDOW_CHARS);
         let mut found = Vec::new();
         for (i, text) in windows.iter().enumerate() {
             if windows.len() > 1 {
@@ -395,6 +470,121 @@ impl Studio {
         Ok(Verdict { keep, reason, dark })
     }
 
+    /// The second look, one moment at a time: frames across it and around it, with what is
+    /// said and what the audience did there. The LLM keeps the ones that tell a story, cuts them
+    /// from their setup to their reaction and scores them; the best come first. Without an LLM
+    /// or a review, only the dark check.
+    pub fn judge(
+        &self,
+        video: &Path,
+        notes: &Notes,
+        moments: Vec<Moment>,
+        opts: &Options,
+        say: &dyn Fn(&str),
+    ) -> Result<Vec<Moment>> {
+        let llm = self.llm.as_ref().filter(|_| opts.review);
+        let duration = self.media.duration(video)?;
+        let looked = moments.len().min(JUDGED);
+        let mut kept = Vec::new();
+        for (i, m) in moments.into_iter().take(JUDGED).enumerate() {
+            if !opts.keep_dark {
+                let times = Self::frame_times(&m, 6);
+                let mut dark = 0;
+                for t in &times {
+                    if self.media.light(video, *t)? < DARK {
+                        dark += 1;
+                    }
+                }
+                if dark * 2 >= times.len() {
+                    say(&format!(
+                        "left out \"{}\": too dark, {dark} of {} frames are black",
+                        m.hook,
+                        times.len()
+                    ));
+                    continue;
+                }
+            }
+            let Some(llm) = llm else {
+                kept.push(m);
+                continue;
+            };
+            say(&format!(
+                "judging part {} of {}: \"{}\"",
+                i + 1,
+                looked,
+                m.hook
+            ));
+            let span = m.span();
+            let from = (span.start - BEFORE).max(0.0);
+            let to = (span.end + AFTER).min(duration);
+            let step = ((to - from) / STORY_FRAMES as f64).max(1.5);
+            let times: Vec<f64> = (0..STORY_FRAMES)
+                .map(|k| from + step * (k as f64 + 0.5))
+                .take_while(|t| *t < to)
+                .collect();
+            let sheet = self.media.work_file("story.png")?;
+            self.media.grid(video, &times, 4, 320, 180, &sheet)?;
+            let png = fs::read(&sheet).map_err(|e| Error::read(&sheet, e))?;
+            let system = if opts.keep_dark {
+                format!("{}\n\n{}", prompt::STORY_SYSTEM, prompt::STORY_DARK_OK)
+            } else {
+                prompt::STORY_SYSTEM.to_owned()
+            };
+            let text =
+                prompt::story_user(&m, from, to, &notes.between(from, to), opts.min, opts.max);
+            let answer = llm.ask(&system, &[Part::Png(png), Part::Text(text)])?;
+            let Some(story) = moment::parse_story(&answer) else {
+                say(&format!(
+                    "kept \"{}\" as proposed: unreadable answer",
+                    m.hook
+                ));
+                kept.push(m);
+                continue;
+            };
+            if !story.keep {
+                say(&format!("left out \"{}\": {}", m.hook, story.why));
+                continue;
+            }
+            if let Some(score) = story.score().filter(|s| *s < STORY_BAR) {
+                say(&format!(
+                    "left out \"{}\": too weak ({score:.1}/10), {}",
+                    m.hook, story.why
+                ));
+                continue;
+            }
+            let mut better = m.clone();
+            if !story.hook.is_empty() {
+                better.hook = story.hook.clone();
+            }
+            if !story.why.is_empty() {
+                better.why = story.why.clone();
+            }
+            // the second look's scores rank the clips; a first pass score is out of 10 too
+            better.score = story.score().unwrap_or(better.score);
+            if !story.segments.is_empty() {
+                let recut = Moment {
+                    segments: story.segments.clone(),
+                    ..better.clone()
+                };
+                match recut.validated(duration, opts.min, opts.max) {
+                    Ok(r) => better = r,
+                    Err(why) => say(&format!("kept the first cut of \"{}\": {why}", better.hook)),
+                }
+            }
+            say(&format!(
+                "kept \"{}\" ({:.1}/10, {:.0} s)",
+                better.hook,
+                better.score,
+                better.length()
+            ));
+            kept.push(better);
+        }
+        if llm.is_some() {
+            kept.sort_by(|a, b| b.score.total_cmp(&a.score));
+        }
+        Ok(kept)
+    }
+
     /// Where the cameras on the players are (a stream's webcam, two creators' face cams), as
     /// boxes of the video: the LLM looks at four frames across it. Kept in `<video>.cams.json`,
     /// asked once per video. Empty: none, or no LLM to ask.
@@ -466,25 +656,22 @@ impl Studio {
         say: &dyn Fn(&str),
     ) -> Result<Vec<Made>> {
         let words = self.words(video, &opts.language, say)?;
-        let moments = self.moments(video, &words, opts, say)?;
+        let notes = self.notes(video, &words, say)?;
+        let moments = self.moments_from(video, &notes, opts, say)?;
         if moments.is_empty() {
             return Err(Error::Llm {
                 name: self.llm_name().unwrap_or_default(),
                 message: "found no moment worth a clip".into(),
             });
         }
-        say(&format!("{} moments proposed", moments.len()));
+        let proposed = moments.len();
+        say(&format!("{proposed} moments proposed"));
+        let kept = self.judge(video, &notes, moments, opts, say)?;
+        let left_out = proposed - kept.len();
         let mut made = Vec::new();
-        let mut left_out = 0;
-        for m in moments {
+        for m in kept {
             if made.len() >= if opts.count == 0 { MOST } else { opts.count } {
                 break;
-            }
-            let verdict = self.check(video, &m, opts)?;
-            if !verdict.keep {
-                say(&format!("left out \"{}\": {}", m.hook, verdict.reason));
-                left_out += 1;
-                continue;
             }
             let file = out_dir.join(format!("{:02}-{}.mp4", made.len() + 1, slug(&m.hook)));
             say(&format!("making \"{}\" ({:.0} s)", m.hook, m.length()));

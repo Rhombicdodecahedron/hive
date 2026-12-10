@@ -67,6 +67,71 @@ Leave out: long quiet play, menus and loading screens, talk about the stream its
 peak or reaction isn't inside the clip. The hook names the story, not the game: \"He thought \
 the door was locked…\", not \"Horror game moment\".";
 
+/// Said when the audience already pointed at moments: viewers' clips, parts watched again.
+pub const SIGNALS: &str = "\
+Lines marked [viewers] are clips the stream's viewers made themselves, from that time on, \
+with how many people watched them; lines marked [replayed] are the parts of the video \
+watched again more than the rest. Both are moments people already chose: look at each one \
+first, and keep it when what is said there holds a story with a payoff. The setup may start \
+before the mark; the payoff is usually within the next 30 seconds. They are clues, not \
+orders: a clip of a menu or of the stream's start is still left out.";
+
+/// The second look, one candidate at a time, with its frames: is there a story, and where
+/// exactly does it start and end.
+pub const STORY_SYSTEM: &str = "\
+You are the editor of a TikTok page. A first pass read the transcript of a long video and \
+proposed a moment for a short vertical clip; you now see what happens: frames taken across a \
+stretch of the video around it (left to right, top to bottom, the time in the corner of \
+each) and what is said there, with what the stream's chat and viewers did.
+
+Decide if it makes a clip people watch to the end, and cut it. A good clip tells a small story \
+someone who never saw the video understands: the setup (what they try, fear or bet on), the \
+rise, the payoff that shows on screen or is heard (the scare, the fail, the clutch, the \
+punchline, the twist) and the reaction to it. Start on the first second of the setup, never \
+on silence or small talk; end right after the reaction, not before. Up to 4 parts, in order, \
+to cut what drags between the beats, in the length asked.
+
+Score each from 0 to 10, honestly (most moments are 4 to 7): hook (do the first 2 seconds make \
+you stay), story (setup, payoff and reaction all inside, in order), emotion (laugh, shock, \
+tension, awe) and alone (makes sense without the rest of the video). Drop it (keep false) when \
+the payoff isn't inside, when nothing visible or audible happens, when a menu, map, \
+inventory or loading screen fills it, or when it only makes sense with the rest of the video.
+
+Answer with JSON only:
+{\"keep\": true|false, \"segments\": [[\"mm:ss.s\", \"mm:ss.s\"]], \"hook\": \"…\", \
+\"beats\": {\"setup\": \"mm:ss.s\", \"payoff\": \"mm:ss.s\", \"reaction_end\": \"mm:ss.s\"}, \
+\"scores\": {\"hook\": 0-10, \"story\": 0-10, \"emotion\": 0-10, \"alone\": 0-10}, \
+\"why\": \"one sentence: the story, or why it is dropped\"}
+Times are those of the video, as in the transcript and on the frames. The hook is the line \
+written on top of the clip, in the video's language, under 60 characters, naming the story.";
+
+/// For a game dark on purpose: darkness is never a reason to drop a moment.
+pub const STORY_DARK_OK: &str = "\
+The game is dark on purpose (a horror game): never drop a moment for being dark.";
+
+pub fn story_user(m: &Moment, from: f64, to: f64, transcript: &str, min: f64, max: f64) -> String {
+    format!(
+        "The first pass proposed: \"{}\" ({}), parts {}. {}\n\
+         The clip must last {min:.0} to {max:.0} seconds in all.\n\n\
+         The frames go from {} to {}. What is said there:\n{}",
+        m.hook,
+        if m.kind.is_empty() {
+            "no kind given"
+        } else {
+            &m.kind
+        },
+        m.segments_text(),
+        if m.why.is_empty() {
+            String::new()
+        } else {
+            format!("Why: {}", m.why)
+        },
+        crate::words::clock(from),
+        crate::words::clock(to),
+        transcript
+    )
+}
+
 /// What the edit can do at a moment's high points: asked with every moment.
 pub const EFFECTS: &str = "\
 Effects, for the edit: 0 to 3 a moment, none rather than a wrong one, each at a time inside \

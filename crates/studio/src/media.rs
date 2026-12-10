@@ -236,6 +236,19 @@ impl Media {
     /// Frames at `times`, side by side in a grid of 3 columns, each with its time in the
     /// corner: what a person (or an LLM) looks at to judge a moment.
     pub fn sheet(&self, video: &Path, times: &[f64], out: &Path) -> Result<()> {
+        self.grid(video, times, 3, 480, 270, out)
+    }
+
+    /// Frames at `times` as one PNG, `cols` wide, each `w`×`h` with its time in the corner.
+    pub fn grid(
+        &self,
+        video: &Path,
+        times: &[f64],
+        cols: usize,
+        w: u32,
+        h: u32,
+        out: &Path,
+    ) -> Result<()> {
         if times.is_empty() {
             return Err(Error::Input("no frame to show".into()));
         }
@@ -245,26 +258,27 @@ impl Media {
         for t in times {
             cmd.args(["-ss", &format!("{t:.2}"), "-i"]).arg(video);
         }
-        let cols = times.len().min(3);
+        let cols = times.len().min(cols.max(1));
         let rows = times.len().div_ceil(cols);
         let mut graph = String::new();
         for (i, t) in times.iter().enumerate() {
             graph.push_str(&format!(
-                "[{i}:v]trim=end_frame=1,scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2,setsar=1,drawtext=fontfile='{}':text='{}':x=8:y=8:fontsize=24:fontcolor=yellow:borderw=3:bordercolor=black[f{i}];",
+                "[{i}:v]trim=end_frame=1,scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,drawtext=fontfile='{}':text='{}':x=6:y=6:fontsize={}:fontcolor=yellow:borderw=3:bordercolor=black[f{i}];",
                 render::escape_path(&font),
-                clock(*t).replace(':', "\\:")
+                clock(*t).replace(':', "\\:"),
+                (h / 11).max(14)
             ));
         }
         let blanks = rows * cols - times.len();
         for b in 0..blanks {
-            graph.push_str(&format!("color=black:s=480x270:d=0.04[b{b}];"));
+            graph.push_str(&format!("color=black:s={w}x{h}:d=0.04[b{b}];"));
         }
         let cells: String = (0..times.len())
             .map(|i| format!("[f{i}]"))
             .chain((0..blanks).map(|b| format!("[b{b}]")))
             .collect();
         let layout: Vec<String> = (0..rows * cols)
-            .map(|k| format!("{}_{}", (k % cols) * 480, (k / cols) * 270))
+            .map(|k| format!("{}_{}", (k % cols) as u32 * w, (k / cols) as u32 * h))
             .collect();
         graph.push_str(&format!(
             "{cells}xstack=inputs={}:layout={}[out]",
