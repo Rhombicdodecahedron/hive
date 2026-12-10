@@ -3,6 +3,12 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.5.2 (2026-12-10)
+
+- A video longer than 15 minutes is transcribed ten minutes at a time, saying "transcribing
+  part N of M": a long stream no longer looks stuck while whisper works, and Clipdeck shows how
+  far it is.
+
 ## 0.5.1 (2026-12-10)
 
 - A clip with a zoom never ended: ffmpeg's zoompan, placed after an overlay, ignored the

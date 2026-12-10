@@ -175,9 +175,28 @@ impl Studio {
             ))
         })?;
         say(&format!("transcribing with {}", t.name()));
-        let audio = self.media.audio(video)?;
-        let words = t.words(&audio, language)?;
-        let _ = fs::remove_file(&audio);
+        let length = self.media.duration(video)?;
+        let parts = transcript_parts(length);
+        let mut words = Vec::new();
+        for (i, &(start, end)) in parts.iter().enumerate() {
+            // a long video in parts: whoever runs hive sees it move, and a part that fails
+            // says where
+            if parts.len() > 1 {
+                say(&format!("transcribing part {} of {}", i + 1, parts.len()));
+            }
+            let audio = if parts.len() > 1 {
+                self.media.audio_part(video, start, end)?
+            } else {
+                self.media.audio(video)?
+            };
+            let got = t.words(&audio, language);
+            let _ = fs::remove_file(&audio);
+            words.extend(got?.into_iter().map(|mut w| {
+                w.s += start;
+                w.e += start;
+                w
+            }));
+        }
         if words.is_empty() {
             return Err(Error::Transcribe {
                 name: t.name(),
@@ -635,8 +654,32 @@ pub fn write_caption(dir: &Path, clip: &Made, title: &str) -> Result<()> {
     fs::write(&path, text).map_err(|e| Error::write(&path, e))
 }
 
+/// A long video is transcribed ten minutes at a time; a short one in one go.
+const TRANSCRIPT_PART: f64 = 600.0;
+
+fn transcript_parts(length: f64) -> Vec<(f64, f64)> {
+    if length <= TRANSCRIPT_PART * 1.5 {
+        return vec![(0.0, length)];
+    }
+    let n = (length / TRANSCRIPT_PART).ceil() as usize;
+    (0..n)
+        .map(|i| {
+            let a = i as f64 * TRANSCRIPT_PART;
+            (a, (a + TRANSCRIPT_PART).min(length))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_video_is_transcribed_in_ten_minute_parts() {
+        use super::transcript_parts;
+        assert_eq!(transcript_parts(840.0), [(0.0, 840.0)]);
+        let p = transcript_parts(1500.0);
+        assert_eq!(p, [(0.0, 600.0), (600.0, 1200.0), (1200.0, 1500.0)]);
+    }
+
     use super::*;
 
     #[test]
