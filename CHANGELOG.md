@@ -3,6 +3,13 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.8.1 (2026-12-10)
+
+- One camera on screen at a time: while the streamer's face or camera is shown big, the
+  camera leaves its own place.
+- Another voice is easy to tell apart: its whole caption line, the word being said included,
+  in its own colour (cyan, pink, green), never the colour of the main voice's highlighted word.
+
 ## 0.8.0 (2026-12-10)
 
 - Clips end cleanly: never in the middle of a word, the last part runs 1.2 s more so the

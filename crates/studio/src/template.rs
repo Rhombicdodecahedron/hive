@@ -109,7 +109,8 @@ pub struct CaptionStyle {
     /// The word being said comes in a little bigger and settles.
     pub pop: bool,
     /// The colours of the other voices, when the transcriber tells them apart: the one who
-    /// speaks most stays white, the next takes the first colour… Empty: yellow, cyan, pink.
+    /// speaks most stays white, the next takes the first colour… Empty: cyan, pink, green, yellow
+    /// (less the ones close to the highlight).
     pub voices: Vec<String>,
 }
 
@@ -445,6 +446,13 @@ pub fn graph(
     } else {
         Vec::new()
     };
+    // while the camera is shown big, it leaves its own place: one camera on screen at a time
+    let away = bigs
+        .iter()
+        .chain(&faces)
+        .map(|b| format!("between(t,{:.2},{:.2})", b.from, b.to))
+        .collect::<Vec<_>>()
+        .join("+");
     let size = t.video_size.unwrap_or((1920, 1080));
     let splits = videos.len() + usize::from(blur) + bigs.len() + faces.len();
     g.push_str(&format!("[vc]split={}", splits.max(1)));
@@ -501,8 +509,13 @@ pub fn graph(
         } else {
             format!("l{}", i - 1)
         };
+        let gone = if z.name == "cam" && z.source.is_some() && !away.is_empty() {
+            format!(":enable='not({away})'")
+        } else {
+            String::new()
+        };
         g.push_str(&format!(
-            "[{prev}][z{i}]overlay={}:{}[l{i}];",
+            "[{prev}][z{i}]overlay={}:{}{gone}[l{i}];",
             px(x, w),
             px(y, h)
         ));
@@ -779,10 +792,32 @@ fn style_colour(c: &str, alpha: u8) -> Option<String> {
     Some(format!("&H{alpha:02X}{}{}{}", &c[4..6], &c[2..4], &c[0..2]).to_uppercase())
 }
 
-/// The name colours of the chat, as Twitch picks them, and brighter ones for bubbles' initials.
 /// The other voices' colours in the captions, in order.
-const VOICES: [&str; 3] = ["#FFE14D", "#6CF0FF", "#FF8AD8"];
+const VOICES: [&str; 4] = ["#6CF0FF", "#FF8AD8", "#8CFF7A", "#FFE14D"];
 
+/// The colours the other voices take: the template's, else ours less those too close to the
+/// word being said, so another voice never looks like the main one's highlighted word.
+fn voice_colours(custom: &[String], highlight: &str) -> Vec<String> {
+    if !custom.is_empty() {
+        return custom.to_vec();
+    }
+    let rgb = |c: &str| {
+        let c = c.trim().trim_start_matches('#');
+        (c.len() == 6)
+            .then(|| [0, 2, 4].map(|i| i32::from_str_radix(&c[i..i + 2], 16).unwrap_or(0)))
+    };
+    let near = |c: &str| match (rgb(c), rgb(highlight)) {
+        (Some(a), Some(b)) => (0..3).map(|i| (a[i] - b[i]).abs()).sum::<i32>() < 150,
+        _ => false,
+    };
+    VOICES
+        .iter()
+        .filter(|v| !near(v))
+        .map(|v| (*v).to_owned())
+        .collect()
+}
+
+/// The name colours of the chat, as Twitch picks them, and brighter ones for bubbles' initials.
 const NAMES: [&str; 8] = [
     "#FF7F50", "#1E90FF", "#00E676", "#FF69B4", "#B2FF59", "#FFB300", "#40C4FF", "#E040FB",
 ];
@@ -872,21 +907,26 @@ pub fn ass(
         if c.tilt.abs() > 0.1 {
             now.push_str(&format!("\\frz{:.1}", c.tilt.clamp(-12.0, 12.0)));
         }
-        let voices: Vec<String> = if c.voices.is_empty() {
-            VOICES.iter().map(|v| (*v).to_owned()).collect()
-        } else {
-            c.voices.clone()
-        };
+        let voices = voice_colours(&c.voices, &c.highlight);
+        let said = ass_colour(&c.highlight).unwrap_or_else(|| "&H0AD6FF&".into());
         for st in steps {
             let Some((cur, before)) = st.words.split_last() else {
                 continue;
             };
-            // another voice than the main one: its line in its colour
-            let tint = st
+            // another voice than the main one: its whole line in its colour, the word being said
+            // too, so who speaks shows at a glance
+            let other = st
                 .voice
-                .filter(|&v| v > 0)
-                .and_then(|v| ass_colour(&voices[(v - 1) % voices.len()]))
+                .filter(|&v| v > 0 && !voices.is_empty())
+                .and_then(|v| ass_colour(&voices[(v - 1) % voices.len()]));
+            let tint = other
+                .as_ref()
                 .map(|c| format!("{{\\c{c}}}"))
+                .unwrap_or_default();
+            let word = other.clone().unwrap_or_else(|| said.clone());
+            let box_tint = other
+                .as_ref()
+                .map(|c| format!("\\3c{c}"))
                 .unwrap_or_default();
             let before = if before.is_empty() {
                 String::new()
@@ -896,8 +936,7 @@ pub fn ass(
             let (t0, t1) = (ass_time(st.t0), ass_time(st.t1));
             match &plate {
                 None => events.push(format!(
-                    "Dialogue: 0,{t0},{t1},Cap,,0,0,0,,{tint}{before}{{\\c{}{now}}}{cur}",
-                    ass_colour(&c.highlight).unwrap_or_else(|| "&H0AD6FF&".into())
+                    "Dialogue: 0,{t0},{t1},Cap,,0,0,0,,{tint}{before}{{\\c{word}{now}}}{cur}"
                 )),
                 Some(_) => {
                     // the line as usual with the word hidden, its plate on top: the same text in
@@ -909,7 +948,8 @@ pub fn ass(
                     if styles.iter().any(|s| s.starts_with("Style: Edge,")) {
                         events.push(format!("Dialogue: 1,{t0},{t1},Edge,,0,0,0,,{hidden}{before}{{\\1a&HFF&\\3a&H00&{now}}}{cur}"));
                     }
-                    events.push(format!("Dialogue: 2,{t0},{t1},Plate,,0,0,0,,{hidden}{before}{{\\1a&H00&\\3a&H00&{now}}}{cur}"));
+                    // another voice's word on a plate of its colour
+                    events.push(format!("Dialogue: 2,{t0},{t1},Plate,,0,0,0,,{hidden}{before}{{\\1a&H00&\\3a&H00&{box_tint}{now}}}{cur}"));
                 }
             }
         }
@@ -1311,6 +1351,15 @@ mod tests {
         );
         assert!(g2.contains("split=3[z0src][z1src][face0src]"), "{g2}");
         assert!(
+            g2.contains("[l0][z1]overlay=0:0:enable='not(between(t,7.00,9.50))'[l1]"),
+            "the camera leaves its place while its face is shown big: {g2}"
+        );
+        assert_eq!(
+            g2.matches("enable='not(").count(),
+            1,
+            "the game stays: {g2}"
+        );
+        assert!(
             g2.contains("crop=iw*0.2500:ih*0.2370:iw*0.7500:ih*0.0630,scale=1080:576"),
             "the face low in the box: the cut follows it down: {g2}"
         );
@@ -1406,6 +1455,36 @@ mod tests {
         );
         assert!(!a.contains("{le}"), "no override from a message: {a}");
         assert!(ass(&Template::default(), &Layout::default(), &[], &[]).is_none());
+    }
+
+    #[test]
+    fn another_voice_takes_its_colour_never_the_highlights() {
+        // the highlight is yellow: the other voices are cyan, pink, green, never yellow
+        let v = voice_colours(&[], "#FFD60A");
+        assert_eq!(v, ["#6CF0FF", "#FF8AD8", "#8CFF7A"]);
+        assert_eq!(voice_colours(&["#ABCDEF".into()], "#FFD60A"), ["#ABCDEF"]);
+        let t = Template {
+            captions: Some(CaptionStyle {
+                highlight: "#FFD60A".into(),
+                ..CaptionStyle::default()
+            }),
+            ..Template::default()
+        };
+        let step = |voice| crate::render::Step {
+            t0: 1.0,
+            t1: 1.4,
+            words: vec!["tu".into(), "vois".into()],
+            voice: Some(voice),
+        };
+        let a = ass(&t, &Layout::default(), &[step(0), step(1)], &[]).unwrap();
+        assert!(
+            a.contains(",,tu {\\c&H0AD6FF&}vois"),
+            "the main voice: white, the word said yellow: {a}"
+        );
+        assert!(
+            a.contains(",,{\\c&HFFF06C&}tu {\\c&HFFF06C&}vois"),
+            "the other voice: all its line in cyan: {a}"
+        );
     }
 
     #[test]

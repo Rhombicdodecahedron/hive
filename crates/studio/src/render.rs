@@ -256,14 +256,20 @@ pub fn captions(words: &[Word], segments: &[Segment], layout: &Layout) -> Vec<St
         .into_iter()
         .map(|s| {
             let mut said = s.words;
-            if let Some(last) = said.last_mut() {
+            // another voice than the main one: its whole line in cyan, pink or green, the word
+            // being said too, so who speaks shows at a glance
+            let other = s
+                .voice
+                .filter(|&v| v > 0)
+                .map(|v| ["&HFFF06C&", "&HD88AFF&", "&H7AFF8C&"][(v - 1) % 3]);
+            if other.is_none()
+                && let Some(last) = said.last_mut()
+            {
                 *last = format!("{{\\c{}}}{last}", layout.highlight);
             }
-            // another voice than the main one: its line in yellow, cyan or pink
-            if let Some(v) = s.voice.filter(|&v| v > 0)
+            if let Some(tint) = other
                 && let Some(first) = said.first_mut()
             {
-                let tint = ["&H4DE1FF&", "&HFFF06C&", "&HD88AFF&"][(v - 1) % 3];
                 *first = format!("{{\\c{tint}}}{first}");
             }
             format!(
@@ -594,8 +600,8 @@ mod tests {
         assert_eq!(lines[1], (vec!["tu".into(), "vois".into()], Some(0)));
         assert_eq!(lines[2], (vec!["quoi".into()], Some(1)));
         assert!(
-            captions(&words, &seg, &layout)[2].contains("{\\c&H4DE1FF&}"),
-            "yellow"
+            captions(&words, &seg, &layout)[2].ends_with(",,{\\c&HFFF06C&}quoi"),
+            "the other voice's line all in cyan, the word being said too"
         );
     }
 
