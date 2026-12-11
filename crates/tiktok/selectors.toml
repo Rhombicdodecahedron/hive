@@ -55,6 +55,10 @@ tile_views = 'new UiSelector().resourceIdMatches(".*:id/tv_play_count")'
 # Only one's own videos have a bar under them: "More insights", or on a video a few hours old
 # "4 views" and "Privacy settings".
 own_marker = 'new UiSelector().resourceIdMatches(".*:id/(tv_insights_more_data|view_entrance_text)")'
+# Under a video old enough to have them: its "Video analysis". That screen is drawn, its XML says
+# nothing: hive keeps pictures of it (the first, then scrolling down) for an LLM to read.
+insights_more = 'new UiSelector().text("More insights")'
+insights_screens = 3
 # The rest is read off the player's XML in one go. The bar under one's own video: an icon
 # (content-desc), its count just right of it ("684", or "4 views").
 views_icon = "Play"
@@ -148,6 +152,7 @@ sound = 10.0      # the sounds sheet opens, a search finds something
 posted = 120.0    # the post screen goes away once Post is tapped
 code = 30.0       # TikTok mails a code and asks for it, or takes the code it was given
 video = 10.0      # a video opens from the profile, the next one shows after a swipe
+insights = 6.0    # a video's analysis draws its numbers (nothing in its XML to wait for)
 
 [pauses]  # milliseconds between two steps, picked at random: a person isn't a metronome
 min = 500

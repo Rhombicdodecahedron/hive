@@ -129,6 +129,24 @@ fn open(home: &Home) -> Result<(Studio, Options)> {
     Ok((studio, settings.options()))
 }
 
+/// A video's analysis read off pictures of the phone's screen, by the studio's LLM.
+pub fn read_insights(home: &Home, shots: &[Vec<u8>]) -> Result<Option<serde_json::Value>> {
+    let settings: Settings = match home.config()?.studio {
+        Some(table) => table
+            .try_into()
+            .context("the [studio] table of the config isn't valid")?,
+        None => Settings::default(),
+    };
+    let Some(llm) = settings.llm()? else {
+        return Ok(None);
+    };
+    let studio = Studio::new(home.studio_dir(), Some(llm), None);
+    Ok(studio
+        .read_insights(shots)?
+        .map(serde_json::to_value)
+        .transpose()?)
+}
+
 fn video_path(video: &Path) -> Result<PathBuf> {
     std::fs::canonicalize(video).with_context(|| format!("{} not found", video.display()))
 }

@@ -120,6 +120,10 @@ enum Command {
         /// How many of the latest videos.
         #[arg(long, default_value_t = 30)]
         max: usize,
+        /// For that many of the latest, their "Video analysis" too (total play time, average
+        /// watch time, watched to the end, traffic): read off the screen by the studio's LLM.
+        #[arg(long, default_value_t = 0)]
+        insights: usize,
         #[arg(long)]
         phone: Option<Serial>,
     },
@@ -384,11 +388,12 @@ fn run(cli: Cli) -> Result<()> {
         Command::Read {
             account,
             max,
+            insights,
             phone,
         } => {
             let hive = Hive::open()?;
             let mut say = |s: &str| eprintln!("{s}");
-            let posts = hive.read_posts(&account, phone.as_ref(), max, &mut say)?;
+            let posts = hive.read_posts(&account, phone.as_ref(), max, insights, &mut say)?;
             println!("{}", serde_json::to_string_pretty(&posts)?);
         }
         Command::SignIn { email, phone } => {

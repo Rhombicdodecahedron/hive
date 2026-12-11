@@ -94,4 +94,6 @@ pub trait Device {
     fn shell(&self, script: &str) -> Result<String>;
     fn shell_timeout(&self, script: &str, timeout: Duration) -> Result<String>;
     fn push(&self, local: &Path, remote: &str) -> Result<()>;
+    /// What the screen shows, as a PNG: for screens that say nothing in their XML.
+    fn screencap(&self) -> Result<Vec<u8>>;
 }

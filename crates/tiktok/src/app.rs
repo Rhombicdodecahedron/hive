@@ -43,6 +43,20 @@ pub struct OwnPosts {
     pub favorites_desc: String,
     pub caption_id: String,
     pub cut: String,
+    /// The button under one's own video that opens its "Video analysis".
+    #[serde(default = "insights_more")]
+    pub insights_more: String,
+    /// Screens of the analysis kept per video, scrolling down between them.
+    #[serde(default = "insights_screens")]
+    pub insights_screens: u32,
+}
+
+fn insights_more() -> String {
+    r#"new UiSelector().text("More insights")"#.into()
+}
+
+fn insights_screens() -> u32 {
+    3
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -104,6 +118,13 @@ pub struct Timeouts {
     pub posted: f64,
     pub code: f64,
     pub video: f64,
+    /// The analysis draws itself (nothing in its XML to wait for).
+    #[serde(default = "insights_wait")]
+    pub insights: f64,
+}
+
+fn insights_wait() -> f64 {
+    6.0
 }
 
 #[derive(Debug, Clone, Deserialize)]

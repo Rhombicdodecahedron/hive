@@ -28,6 +28,8 @@ enum Screen {
     EmailTab,
     Code,
     Player,
+    // a video's "Video analysis": drawn, nothing in its XML
+    Analysis,
 }
 
 struct FakeTikTok {
@@ -220,6 +222,10 @@ impl Ui for FakeTikTok {
             Home if s.contains("tv_play_count") => (0..self.videos.len())
                 .map(|i| ElementId(format!("tile:{i}")))
                 .collect(),
+            // a video a few hours old has no analysis yet
+            Player if s.contains("text(\"More insights\")") && self.playing != 1 => {
+                ids(&["more_insights"])
+            }
             Player if s.contains("tv_insights_more_data") => ids(&["insights"]),
             Home if s.contains("textStartsWith(\"@\")") => ids(&["label"]),
             Home if s.contains("clickable(true)") && s.contains("Button") => ids(&["name_btn"]),
@@ -346,6 +352,7 @@ impl Ui for FakeTikTok {
         use Screen::*;
         match el.0.as_str() {
             "name_btn" => self.screen = Switcher,
+            "more_insights" => self.screen = Analysis,
             c if c.starts_with("tile:") => {
                 self.playing = c[5..].parse().unwrap();
                 self.screen = Player;
@@ -446,6 +453,8 @@ impl Ui for FakeTikTok {
             } else if self.screen == Screen::Posting {
                 self.screen = Screen::Editor;
                 self.post_hidden = false;
+            } else if self.screen == Screen::Analysis {
+                self.screen = Screen::Player;
             } else if matches!(
                 self.screen,
                 Screen::EditProfile | Screen::Switcher | Screen::Player
@@ -520,6 +529,10 @@ impl Device for FakeDevice {
     fn push(&self, _: &Path, _: &str) -> Result<()> {
         Ok(())
     }
+    fn screencap(&self) -> Result<Vec<u8>> {
+        self.calls.borrow_mut().push("screencap".into());
+        Ok(b"png".to_vec())
+    }
 }
 
 fn quick_app() -> App {
@@ -532,6 +545,7 @@ fn quick_app() -> App {
     (
         t.launch, t.switch, t.gallery, t.editor, t.field, t.sound, t.posted, t.code, t.video,
     ) = (0.5, 0.5, 0.5, 0.5, 0.3, 0.3, 0.5, 0.5, 0.4);
+    t.insights = 0.0;
     app
 }
 
@@ -875,7 +889,7 @@ fn reads_the_accounts_own_videos_newest_first() {
     let mut say = |_: &str| {};
     let h = Handle::new("pixelheist").unwrap();
     let posts = TikTok::new(&mut ui, &dev, &app, &mut say)
-        .read_own_posts(&h, 10)
+        .read_own_posts(&h, 10, 0)
         .unwrap();
     assert_eq!(ui.current, "pixelheist", "read on the right account");
     assert_eq!(posts.len(), 3, "{posts:?}");
@@ -902,9 +916,49 @@ fn reads_the_accounts_own_videos_newest_first() {
     assert_eq!(ui.screen, Screen::Home, "back on the profile");
 
     let two = TikTok::new(&mut ui, &dev, &app, &mut say)
-        .read_own_posts(&h, 2)
+        .read_own_posts(&h, 2, 0)
         .unwrap();
     assert_eq!(two.len(), 2);
+    assert!(two.iter().all(|p| p.captures.is_empty()), "none asked for");
+}
+
+#[test]
+fn the_latest_videos_analysis_is_kept_as_pictures() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.videos = vec![
+        ("Course poursuite #backrooms".into(), 139),
+        ("Trop jeune pour une analyse".into(), 4),
+        ("Le saut de trop".into(), 2_400),
+    ];
+    let dev = device();
+    let mut say = |_: &str| {};
+    let h = Handle::new("pixelheist").unwrap();
+    let posts = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .read_own_posts(&h, 10, 2)
+        .unwrap();
+    assert_eq!(
+        posts.len(),
+        3,
+        "back on each video after its analysis: {posts:?}"
+    );
+    assert_eq!(posts[0].captures.len(), 3, "the analysis, scrolled twice");
+    assert!(
+        posts[1].captures.is_empty(),
+        "a video a few hours old has none"
+    );
+    assert!(
+        posts[2].captures.is_empty(),
+        "only the 2 latest were asked for"
+    );
+    assert_eq!(
+        dev.calls
+            .borrow()
+            .iter()
+            .filter(|c| *c == "screencap")
+            .count(),
+        3
+    );
 }
 
 #[test]

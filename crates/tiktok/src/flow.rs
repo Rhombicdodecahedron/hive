@@ -54,6 +54,9 @@ fn fills(grid: Rect, boxes: &[Rect]) -> bool {
 /// What one of the account's own videos shows under it and beside it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct OwnPost {
+    /// Pictures of its "Video analysis", when asked for: the screen has no text to read.
+    #[serde(skip)]
+    pub captures: Vec<Vec<u8>>,
     /// The caption as shown; `cut` when TikTok cut it ("…more"): then it is its start only.
     pub caption: String,
     pub cut: bool,
@@ -118,6 +121,7 @@ fn read_player(nodes: &[Node], o: &OwnPosts) -> Option<OwnPost> {
         })
         .unwrap_or(0);
     Some(OwnPost {
+        captures: Vec::new(),
         cut: without.is_some(),
         caption: without.unwrap_or(raw),
         views,
@@ -673,7 +677,13 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
 
     /// The account's latest videos (at most `max`, newest first) with what TikTok shows of
     /// them: its own grid's first video opened, then a swipe up for each next one.
-    pub fn read_own_posts(&mut self, handle: &Handle, max: usize) -> Result<Vec<OwnPost>> {
+    /// `insights`: for that many of the latest, pictures of their "Video analysis" too.
+    pub fn read_own_posts(
+        &mut self,
+        handle: &Handle,
+        max: usize,
+        insights: usize,
+    ) -> Result<Vec<OwnPost>> {
         let t = self.app.timeouts.clone();
         let o = self.app.own_posts.clone();
         self.launch()?;
@@ -696,6 +706,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         }
         let (w, h) = self.ui.screen_size()?;
         let mut posts: Vec<OwnPost> = Vec::new();
+        let mut last: Option<OwnPost> = None;
         loop {
             // after a swipe, wait for the next video: the same one means the last was reached
             let deadline = Instant::now() + App::secs(t.video);
@@ -703,7 +714,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 self.cancel.check()?;
                 let nodes = screen::nodes(&self.ui.source()?);
                 let p = read_player(&nodes, &o);
-                if p.is_some() && p.as_ref() != posts.last() {
+                if p.is_some() && p != last {
                     break p;
                 }
                 if Instant::now() >= deadline {
@@ -711,12 +722,16 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 }
                 thread::sleep(POLL);
             };
-            let Some(p) = next else { break };
+            let Some(mut p) = next else { break };
             (self.say)(&format!(
                 "{} views: {}",
                 p.views,
                 p.caption.chars().take(40).collect::<String>()
             ));
+            last = Some(p.clone());
+            if posts.len() < insights {
+                p.captures = self.analysis()?;
+            }
             posts.push(p);
             if posts.len() >= max {
                 break;
@@ -734,6 +749,45 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         }
         self.back()?;
         Ok(posts)
+    }
+
+    /// Pictures of the open video's "Video analysis", then back to the video. None when the
+    /// video has none yet (too young): its counts are enough.
+    fn analysis(&mut self) -> Result<Vec<Vec<u8>>> {
+        let o = self.app.own_posts.clone();
+        let t = self.app.timeouts.clone();
+        let Some(more) = self.find1(&o.insights_more, 0.0)? else {
+            return Ok(Vec::new());
+        };
+        self.tap(&more)?;
+        thread::sleep(App::secs(t.insights));
+        let (w, h) = self.ui.screen_size()?;
+        let mut shots = Vec::new();
+        for k in 0..o.insights_screens.max(1) {
+            self.cancel.check()?;
+            if k > 0 {
+                self.ui.swipe(
+                    Rect {
+                        x: w / 10,
+                        y: h / 4,
+                        width: w * 8 / 10,
+                        height: h / 2,
+                    },
+                    Direction::Up,
+                )?;
+                thread::sleep(Duration::from_millis(1200));
+            }
+            shots.push(self.dev.screencap()?);
+        }
+        self.back()?;
+        if self.find1(&o.own_marker, t.video)?.is_none() {
+            return Err(Error::App(
+                "back from a video's analysis, its video didn't show again: look at the phone"
+                    .into(),
+            ));
+        }
+        (self.say)(&format!("{} pictures of its analysis", shots.len()));
+        Ok(shots)
     }
 
     // --- the picker ---------------------------------------------------------------------------

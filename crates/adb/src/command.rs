@@ -170,4 +170,7 @@ impl Device for AdbDevice {
         }
         Ok(())
     }
+    fn screencap(&self) -> Result<Vec<u8>> {
+        AdbDevice::screencap(self)
+    }
 }

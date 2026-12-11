@@ -816,6 +816,7 @@ fn route(state: &Shared, method: &Method, parts: &[&str], body: &str) -> Result<
             let v: Value = serde_json::from_str(if body.trim().is_empty() { "{}" } else { body })
                 .context("the body isn't JSON")?;
             let max = v["max"].as_u64().unwrap_or(30).clamp(1, 100) as usize;
+            let insights = v["insights"].as_u64().unwrap_or(0).min(max as u64) as usize;
             let only = v["phone"].as_str().map(Serial::new).transpose()?;
             let id = state.start_job(
                 "read",
@@ -823,7 +824,9 @@ fn route(state: &Shared, method: &Method, parts: &[&str], body: &str) -> Result<
                 None,
                 move |st, cancel, say| {
                     cancel.check()?;
-                    let posts = st.hive.read_posts(&account, only.as_ref(), max, say)?;
+                    let posts = st
+                        .hive
+                        .read_posts(&account, only.as_ref(), max, insights, say)?;
                     say(&format!("{} videos read", posts.len()));
                     Ok(json!({"account": account, "posts": posts}))
                 },

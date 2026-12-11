@@ -3,6 +3,15 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.10.0 (2026-12-11)
+
+- Reading an account's videos can open each one's "Video analysis" too (`hive read
+  --insights N`, `"insights": N` in `POST /api/accounts/{account}/read`): that screen is drawn
+  with no text in its XML, so hive keeps pictures of it (the top, then scrolled twice) and,
+  once the phone is free, the studio's LLM reads total play time, average watch time, watched
+  to the end, new followers, the video's length, traffic sources, followers' share and
+  search queries. They come back as `insights` beside each video's counts.
+
 ## 0.9.4 (2026-12-11)
 
 - `hive screen --watch` saw every screen as empty (it looked for `<node` elements, the phone

@@ -19,6 +19,7 @@
 pub mod b64;
 pub mod chat;
 mod error;
+pub mod insights;
 pub mod llm;
 pub mod loud;
 pub mod media;

@@ -409,12 +409,59 @@ impl Hive {
         result
     }
 
-    /// The account's latest videos and their counts, read on a phone that holds it.
+    /// The account's latest videos and their counts, read on a phone that holds it; for the
+    /// `insights` latest, their "Video analysis" too, read by the studio's LLM once the phone
+    /// is free again.
     pub fn read_posts(
         &self,
         account: &Handle,
         only: Option<&Serial>,
         max: usize,
+        insights: usize,
+        say: &mut dyn FnMut(&str),
+    ) -> Result<Vec<ReadPost>, Error> {
+        let posts = self.read_on_phone(account, only, max, insights, say)?;
+        let shot = posts.iter().filter(|p| !p.captures.is_empty()).count();
+        let read = |p: &OwnPost, say: &mut dyn FnMut(&str)| -> Option<serde_json::Value> {
+            if p.captures.is_empty() {
+                return None;
+            }
+            #[cfg(feature = "studio")]
+            {
+                match crate::clips::read_insights(&self.home, &p.captures) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        say(&format!("couldn't read an analysis: {e}"));
+                        None
+                    }
+                }
+            }
+            #[cfg(not(feature = "studio"))]
+            {
+                let _ = say;
+                None
+            }
+        };
+        if shot > 0 {
+            say(&format!("reading {shot} analyses"));
+        }
+        let mut out = Vec::with_capacity(posts.len());
+        for p in posts {
+            let insights = read(&p, say);
+            out.push(ReadPost { post: p, insights });
+        }
+        if shot > 0 && out.iter().all(|p| p.insights.is_none()) {
+            say("no analysis read: set studio.llm in the config (hive built with the studio)");
+        }
+        Ok(out)
+    }
+
+    fn read_on_phone(
+        &self,
+        account: &Handle,
+        only: Option<&Serial>,
+        max: usize,
+        insights: usize,
         say: &mut dyn FnMut(&str),
     ) -> Result<Vec<OwnPost>, Error> {
         let config = self.config().map_err(|e| Error::Invalid(e.to_string()))?;
@@ -444,7 +491,7 @@ impl Hive {
         let result = (|| {
             ensure_installed(&dev, &self.home.apks_dir())?;
             let mut session = Session::start(dev.clone())?;
-            TikTok::new(&mut session, &dev, &self.app, say).read_own_posts(account, max)
+            TikTok::new(&mut session, &dev, &self.app, say).read_own_posts(account, max, insights)
         })();
         rest(&dev, &restore);
         if result.is_ok() {
@@ -715,4 +762,13 @@ mod screen_tests {
         assert!(!screen_print(d).is_empty());
         assert_ne!(screen_print(d), screen_print(&e));
     }
+}
+
+/// One video read on the phone: its counts, and what its analysis said when it was read.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReadPost {
+    #[serde(flatten)]
+    pub post: OwnPost,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub insights: Option<serde_json::Value>,
 }

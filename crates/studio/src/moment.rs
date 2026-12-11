@@ -406,7 +406,7 @@ fn time(v: &Value) -> Option<f64> {
 
 /// The first JSON value in a text: inside a fence if there is one, else from the first
 /// `[` or `{` to its matching end.
-fn extract_json(text: &str) -> Option<Value> {
+pub(crate) fn extract_json(text: &str) -> Option<Value> {
     if let Some(start) = text.find("```") {
         let after = &text[start + 3..];
         let body = after.split_once('\n').map_or(after, |(_, b)| b);

@@ -766,6 +766,27 @@ impl Studio {
         Ok(())
     }
 
+    /// A video's "Video analysis" read off pictures of the phone's screen (top first, then
+    /// scrolled down). None: no LLM set up, or the pictures held nothing to read.
+    pub fn read_insights(
+        &self,
+        shots: &[Vec<u8>],
+    ) -> Result<Option<crate::insights::VideoInsights>> {
+        let Some(llm) = self.llm.as_ref() else {
+            return Ok(None);
+        };
+        if shots.is_empty() {
+            return Ok(None);
+        }
+        let mut parts: Vec<Part> = shots.iter().map(|p| Part::Png(p.clone())).collect();
+        parts.push(Part::Text(
+            "Pictures of one video's analysis on the phone, top to bottom.".into(),
+        ));
+        Ok(crate::insights::parse(
+            &llm.ask(crate::insights::SYSTEM, &parts)?,
+        ))
+    }
+
     /// Cut the clip.
     pub fn make(&self, video: &Path, words: &[Word], m: &Moment, out: &Path) -> Result<Made> {
         let duration = self.media.duration(video)?;
