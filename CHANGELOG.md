@@ -3,7 +3,7 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
-## 0.11.3 (2026-12-11)
+## 0.11.4 (2026-12-11)
 
 - A video's analysis is read box by box, no pictures: TikTok draws that screen and declares its
   words to Android only once a screen reader was on while someone connected to its

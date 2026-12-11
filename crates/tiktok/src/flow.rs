@@ -805,6 +805,8 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 let (x, y) = n.rect.center();
                 self.tap_at(x, y, false)?;
                 thread::sleep(Duration::from_millis(1500));
+                // a tab opens where the last one was scrolled to: from its top
+                self.to_top()?;
                 reader.next_tab();
                 self.read_tab(&mut reader)?;
             }
@@ -837,18 +839,54 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         Ok((read, shots))
     }
 
-    /// One tab of the analysis, scrolled down until nothing new shows.
+    /// One tab of the analysis, scrolled down a third of the screen at a time until nothing
+    /// new shows.
     fn read_tab(&mut self, reader: &mut Reader) -> Result<()> {
-        let (w, h) = self.ui.screen_size()?;
-        for k in 0..8 {
+        for k in 0..14 {
             self.cancel.check()?;
             let nodes = screen::nodes(&self.ui.source()?);
             if !reader.read(&nodes) && k > 0 {
                 break;
             }
-            self.ui.swipe(scroll_area(w, h), Direction::Up)?;
-            thread::sleep(Duration::from_millis(1200));
+            self.scroll(true)?;
         }
+        Ok(())
+    }
+
+    /// Back to the top of the analysis: scrolled up until it no longer moves.
+    fn to_top(&mut self) -> Result<()> {
+        let words = |s: &str| -> Vec<String> {
+            screen::nodes(s)
+                .into_iter()
+                .map(|n| n.text)
+                .filter(|t| !t.is_empty())
+                .collect()
+        };
+        let mut before = words(&self.ui.source()?);
+        for _ in 0..12 {
+            self.cancel.check()?;
+            self.scroll(false)?;
+            let now = words(&self.ui.source()?);
+            if now == before {
+                break;
+            }
+            before = now;
+        }
+        Ok(())
+    }
+
+    /// A slow drag of a third of the screen, down the page (`down`) or back up: a quick swipe
+    /// flings it further and skips lines.
+    fn scroll(&mut self, down: bool) -> Result<()> {
+        let (w, h) = self.ui.screen_size()?;
+        let (from, to) = if down {
+            (h * 2 / 3, h / 3)
+        } else {
+            (h / 3, h * 2 / 3)
+        };
+        self.dev
+            .shell(&format!("input swipe {x} {from} {x} {to} 700", x = w / 2))?;
+        thread::sleep(Duration::from_millis(900));
         Ok(())
     }
 
