@@ -3,6 +3,12 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.9.1 (2026-12-11)
+
+- `hive screen --watch NAME` keeps every new screen while you use the phone, until Ctrl+C:
+  its XML and its picture, `NAME-01`, `NAME-02`… in `screens/` (or `--out`). Doing a flow
+  once by hand is enough to write it.
+
 ## 0.9.0 (2026-12-11)
 
 - A clip can open on its peak: when the payoff is an instant (a jump scare, a scream, a crash),

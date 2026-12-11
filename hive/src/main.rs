@@ -131,6 +131,10 @@ enum Command {
         xml: bool,
         #[arg(long, short, default_value = "screen.png")]
         out: PathBuf,
+        /// Keep every new screen while you use the phone, until Ctrl+C: its XML and picture,
+        /// in the folder `--out` (`screens` by default), named `<watch>-01`, `-02`…
+        #[arg(long, value_name = "NAME")]
+        watch: Option<String>,
     },
     /// Use a phone over Wi-Fi: after `adb tcpip 5555` or Android's wireless debugging.
     Connect { address: String },
@@ -399,10 +403,32 @@ fn run(cli: Cli) -> Result<()> {
             let h = hive.sign_in_code(&p, code.trim(), &mut say)?;
             println!("@{h} is on the phone");
         }
-        Command::Screen { phone, xml, out } => {
+        Command::Screen {
+            phone,
+            xml,
+            out,
+            watch,
+        } => {
             let hive = Hive::open()?;
             let p = pick_phone(&hive, phone)?;
-            if xml {
+            if let Some(name) = watch {
+                let dir = if out.as_os_str() == "screen.png" {
+                    PathBuf::from("screens")
+                } else {
+                    out
+                };
+                let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let on_stop = stop.clone();
+                let _ = ctrlc::set_handler(move || {
+                    on_stop.store(true, std::sync::atomic::Ordering::Relaxed)
+                });
+                println!(
+                    "use the phone: every new screen goes to {}/ (Ctrl+C when done)",
+                    dir.display()
+                );
+                let n = hive.watch_screens(&p, &dir, &name, &stop, &mut |l| println!("  {l}"))?;
+                println!("{n} screens in {}", dir.display());
+            } else if xml {
                 let out = if out.as_os_str() == "screen.png" {
                     PathBuf::from("screen.xml")
                 } else {

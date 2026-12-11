@@ -470,6 +470,50 @@ impl Hive {
         hive_core::Ui::source(&mut session)
     }
 
+    /// Every new screen while someone uses the phone, until `stop`: its XML and its picture,
+    /// `<prefix>-01.xml` and `.png`, then `-02`… in `dir`. A screen is new once its elements
+    /// changed and stayed so for a moment (not every frame of a video playing). How a flow
+    /// gets written: do it once by hand, then read the screens.
+    pub fn watch_screens(
+        &self,
+        serial: &Serial,
+        dir: &std::path::Path,
+        prefix: &str,
+        stop: &std::sync::atomic::AtomicBool,
+        say: &mut dyn FnMut(&str),
+    ) -> Result<usize, Error> {
+        use std::sync::atomic::Ordering;
+        let _lock = PhoneLock::take(&self.home, serial).ok_or_else(|| Error::PhoneBlocked {
+            serial: serial.clone(),
+            why: "busy posting".into(),
+        })?;
+        let dev = self.device(serial);
+        ensure_installed(&dev, &self.home.apks_dir())?;
+        let mut session = Session::start(dev.clone())?;
+        fs::create_dir_all(dir)?;
+        let mut saved = String::new();
+        let mut seen = String::new();
+        let mut n = 0;
+        while !stop.load(Ordering::Relaxed) {
+            let xml = hive_core::Ui::source(&mut session)?;
+            let print = screen_print(&xml);
+            // the same as a moment ago, and not the one already kept: it settled, keep it
+            if print == seen && print != saved {
+                n += 1;
+                let name = format!("{prefix}-{n:02}");
+                fs::write(dir.join(format!("{name}.xml")), &xml)?;
+                if let Ok(png) = dev.screencap() {
+                    let _ = fs::write(dir.join(format!("{name}.png")), png);
+                }
+                say(&format!("{name} saved"));
+                saved = print.clone();
+            }
+            seen = print;
+            std::thread::sleep(Duration::from_millis(600));
+        }
+        Ok(n)
+    }
+
     /// The default phone when only one is plugged in and usable.
     pub fn only_phone(&self) -> Result<Serial, Error> {
         let phones = self.adb.phones()?;
@@ -593,5 +637,49 @@ mod hand_tests {
             .unwrap(),
             "input swipe 1 2 3 4 50"
         );
+    }
+}
+
+/// What a screen is made of, without what moves on its own: the elements' kinds, ids and
+/// words, the status bar and clock left out, numbers blurred (a counter, a video's time).
+fn screen_print(xml: &str) -> String {
+    let attr = |node: &str, name: &str| {
+        let key = format!(" {name}=\"");
+        node.find(&key).map(|i| {
+            let rest = &node[i + key.len()..];
+            rest[..rest.find('"').unwrap_or(rest.len())].to_owned()
+        })
+    };
+    xml.split("<node")
+        .skip(1)
+        .filter(|n| attr(n, "package").is_none_or(|p| p != "com.android.systemui"))
+        .map(|n| {
+            let words = format!(
+                "{}|{}|{}|{}",
+                attr(n, "class").unwrap_or_default(),
+                attr(n, "resource-id").unwrap_or_default(),
+                attr(n, "text").unwrap_or_default(),
+                attr(n, "content-desc").unwrap_or_default()
+            );
+            words
+                .chars()
+                .map(|c| if c.is_ascii_digit() { '0' } else { c })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::screen_print;
+
+    #[test]
+    fn a_screen_is_the_same_while_only_numbers_and_the_status_bar_move() {
+        let a = r#"<node class="a.B" resource-id="x:id/views" text="1.2K" package="com.zhiliaoapp.musically"/><node package="com.android.systemui" text="12:01"/>"#;
+        let b = r#"<node class="a.B" resource-id="x:id/views" text="1.3K" package="com.zhiliaoapp.musically"/><node package="com.android.systemui" text="12:02"/>"#;
+        let c = r#"<node class="a.B" resource-id="x:id/insights" text="Overview" package="com.zhiliaoapp.musically"/>"#;
+        assert_eq!(screen_print(a), screen_print(b));
+        assert_ne!(screen_print(a), screen_print(c));
     }
 }
