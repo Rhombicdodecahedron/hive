@@ -3,6 +3,11 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.9.3 (2026-12-11)
+
+- `hive screen --watch` keeps a screen that never stops moving too (a video playing), two
+  seconds after it appeared, and says when it starts watching.
+
 ## 0.9.2 (2026-12-11)
 
 - When the phone's UI server stops at once, the error says why Android stopped it.

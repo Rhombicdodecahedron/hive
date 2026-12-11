@@ -508,11 +508,23 @@ impl Hive {
         let mut saved = String::new();
         let mut seen = String::new();
         let mut n = 0;
+        let mut moved = std::time::Instant::now();
+        let mut looks = 0u32;
         while !stop.load(Ordering::Relaxed) {
             let xml = hive_core::Ui::source(&mut session)?;
             let print = screen_print(&xml);
-            // the same as a moment ago, and not the one already kept: it settled, keep it
-            if print == seen && print != saved {
+            looks += 1;
+            if looks == 1 {
+                say("watching the screen");
+            }
+            if print == saved {
+                moved = std::time::Instant::now();
+            }
+            // a new screen once it settled, or after two seconds when something on it never
+            // stops moving (a video playing, a ticker)
+            let settled = print == seen;
+            if print != saved && (settled || moved.elapsed() >= Duration::from_secs(2)) {
+                moved = std::time::Instant::now();
                 n += 1;
                 let name = format!("{prefix}-{n:02}");
                 fs::write(dir.join(format!("{name}.xml")), &xml)?;
