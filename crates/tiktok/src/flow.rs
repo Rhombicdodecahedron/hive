@@ -842,13 +842,20 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     /// One tab of the analysis, scrolled down a third of the screen at a time until nothing
     /// new shows.
     fn read_tab(&mut self, reader: &mut Reader) -> Result<()> {
-        for k in 0..14 {
+        // a tab just opened may still be loading its top: give it a few looks before scrolling
+        for _ in 0..3 {
             self.cancel.check()?;
-            let nodes = screen::nodes(&self.ui.source()?);
-            if !reader.read(&nodes) && k > 0 {
+            if reader.read(&screen::nodes(&self.ui.source()?)) {
                 break;
             }
+            thread::sleep(Duration::from_millis(1500));
+        }
+        for _ in 0..14 {
             self.scroll(true)?;
+            self.cancel.check()?;
+            if !reader.read(&screen::nodes(&self.ui.source()?)) {
+                break;
+            }
         }
         Ok(())
     }
