@@ -676,8 +676,10 @@ fn screen_print(xml: &str) -> String {
             rest[..rest.find('"').unwrap_or(rest.len())].to_owned()
         })
     };
-    xml.split("<node")
+    // every element, whatever its tag (the phone names them by class: <android.widget.Button)
+    xml.split('<')
         .skip(1)
+        .filter(|n| !n.starts_with('/') && !n.starts_with('?') && !n.starts_with("hierarchy"))
         .filter(|n| attr(n, "package").is_none_or(|p| p != "com.android.systemui"))
         .map(|n| {
             let words = format!(
@@ -707,5 +709,10 @@ mod screen_tests {
         let c = r#"<node class="a.B" resource-id="x:id/insights" text="Overview" package="com.zhiliaoapp.musically"/>"#;
         assert_eq!(screen_print(a), screen_print(b));
         assert_ne!(screen_print(a), screen_print(c));
+        // as the phone writes it: elements named by their class
+        let d = r#"<?xml version="1.0"?><hierarchy rotation="0"><android.widget.FrameLayout class="android.widget.FrameLayout" package="com.zhiliaoapp.musically"><android.widget.TextView class="android.widget.TextView" text="Overview" package="com.zhiliaoapp.musically"/></android.widget.FrameLayout></hierarchy>"#;
+        let e = d.replace("Overview", "Viewers");
+        assert!(!screen_print(d).is_empty());
+        assert_ne!(screen_print(d), screen_print(&e));
     }
 }

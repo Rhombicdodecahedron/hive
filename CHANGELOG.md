@@ -3,6 +3,11 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.9.4 (2026-12-11)
+
+- `hive screen --watch` saw every screen as empty (it looked for `<node` elements, the phone
+  names them by class) and so never kept one: it keeps them now.
+
 ## 0.9.3 (2026-12-11)
 
 - `hive screen --watch` keeps a screen that never stops moving too (a video playing), two
