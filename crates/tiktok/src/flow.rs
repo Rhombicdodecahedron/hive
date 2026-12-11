@@ -806,7 +806,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 self.tap_at(x, y, false)?;
                 thread::sleep(Duration::from_millis(1500));
                 // a tab opens where the last one was scrolled to: from its top
-                self.to_top()?;
+                self.scroll_to_top()?;
                 reader.next_tab();
                 self.read_tab(&mut reader)?;
             }
@@ -854,7 +854,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     }
 
     /// Back to the top of the analysis: scrolled up until it no longer moves.
-    fn to_top(&mut self) -> Result<()> {
+    fn scroll_to_top(&mut self) -> Result<()> {
         let words = |s: &str| -> Vec<String> {
             screen::nodes(s)
                 .into_iter()
