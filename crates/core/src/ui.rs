@@ -85,6 +85,11 @@ pub trait Ui {
     /// The screen's elements as XML, for debugging.
     fn source(&mut self) -> Result<String>;
     fn is_alive(&mut self) -> bool;
+    /// Connect to the phone's accessibility anew: an app that listens for it (TikTok's analysis)
+    /// looks at what is switched on again. Nothing for a session that can't.
+    fn reconnect(&mut self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// One phone over adb.

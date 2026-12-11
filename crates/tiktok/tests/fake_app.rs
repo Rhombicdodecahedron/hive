@@ -38,6 +38,7 @@ struct FakeTikTok {
     tab: u8,
     /// Shared with the device: a screen reader was on a moment.
     revealed: Rc<Cell<bool>>,
+    reconnects: u32,
     screen: Screen,
     current: String,
     accounts: Vec<String>,
@@ -91,6 +92,7 @@ impl FakeTikTok {
         Self {
             tab: 0,
             revealed: Rc::new(Cell::new(false)),
+            reconnects: 0,
             screen: Screen::Home,
             current: current.into(),
             accounts: accounts.iter().map(|s| s.to_string()).collect(),
@@ -565,6 +567,10 @@ impl Ui for FakeTikTok {
     }
     fn is_alive(&mut self) -> bool {
         true
+    }
+    fn reconnect(&mut self) -> Result<()> {
+        self.reconnects += 1;
+        Ok(())
     }
 }
 

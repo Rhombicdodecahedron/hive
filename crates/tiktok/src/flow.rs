@@ -852,10 +852,11 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         Ok(())
     }
 
-    /// TikTok's analysis declares its words to Android only once a screen reader has been on:
-    /// the first one installed is turned on for a moment, then everything is put back as it
-    /// was, and what it left on top (its tutorial, a permission it asks for) goes away. False
-    /// when the phone has none.
+    /// TikTok's analysis declares its words to Android only once a screen reader was on while
+    /// someone connected to its accessibility: the first reader installed is turned on for a
+    /// moment, the UI session connects anew meanwhile, then everything is put back as it was
+    /// and what the reader left on top (its tutorial, a permission it asks for) goes away.
+    /// False when the phone has none.
     fn reveal(&mut self, wait: f64) -> Result<bool> {
         let o = self.app.own_posts.clone();
         let installed = self.dev.shell("pm list packages")?;
@@ -892,6 +893,9 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             "settings put secure enabled_accessibility_services {list}; settings put secure accessibility_enabled 1"
         ));
         thread::sleep(App::secs(wait));
+        // TikTok looks at what is switched on when someone connects to its accessibility anew:
+        // connect while the reader is on (then again once it is off, to read)
+        let fresh = self.ui.reconnect();
         // put back as it was, whatever happened above
         let services = if before.is_empty() {
             "settings delete secure enabled_accessibility_services".to_owned()
@@ -907,6 +911,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             "{services}; settings put secure accessibility_enabled {enabled}; am force-stop {pkg}"
         ))?;
         on?;
+        fresh?;
         thread::sleep(Duration::from_millis(1500));
         for _ in 0..2 {
             let front = self.dev.shell("dumpsys window | grep mCurrentFocus")?;
@@ -916,6 +921,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             self.ui.key(keycode::BACK)?;
             thread::sleep(Duration::from_millis(800));
         }
+        self.ui.reconnect()?;
         Ok(true)
     }
 

@@ -19,6 +19,8 @@ pub struct Session {
     local_port: u16,
     instrumentation: Option<Child>,
     agent: ureq::Agent,
+    /// Stopped already (replaced by a fresh session): going away does nothing more.
+    stopped: bool,
 }
 
 impl Session {
@@ -43,6 +45,7 @@ impl Session {
             local_port,
             instrumentation: Some(instrumentation),
             agent,
+            stopped: false,
         };
         let deadline = Instant::now() + START_WAIT;
         loop {
@@ -272,10 +275,21 @@ impl Ui for Session {
         self.find_all(&Selector::ui("new UiSelector().index(0)"), None)
             .is_ok()
     }
+    fn reconnect(&mut self) -> Result<()> {
+        self.stop();
+        // the old one, stopped already, goes without touching the new one
+        *self = Session::start(self.dev.clone())?;
+        Ok(())
+    }
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
+impl Session {
+    /// Stop the server on the phone: what dropping the session does, done now.
+    fn stop(&mut self) {
+        if self.stopped {
+            return;
+        }
+        self.stopped = true;
         let _ = self.agent.delete(&self.base).call();
         if let Some(mut child) = self.instrumentation.take() {
             let _ = child.kill();
@@ -285,6 +299,12 @@ impl Drop for Session {
             "am force-stop {TEST_PACKAGE}; am force-stop {SERVER_PACKAGE}"
         ));
         self.dev.unforward(self.local_port);
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
