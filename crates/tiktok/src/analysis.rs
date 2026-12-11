@@ -69,22 +69,10 @@ const LISTS: [&str; 5] = [
     "Age",
     "Locations",
 ];
-/// Headings that end a list without starting another.
-const ENDS: [&str; 6] = [
-    "Want more traffic?",
-    "Viewer types",
-    "Total viewers",
-    "Likes",
-    "Top words used in comments",
-    "Retention rate",
-];
-
 /// Reads a video's analysis screen after screen (the tabs, each scrolled down).
 #[derive(Default)]
 pub struct Reader {
     got: PostInsights,
-    /// The list being read, kept from one screen to the next.
-    list: Option<&'static str>,
     seen: HashSet<String>,
 }
 
@@ -99,13 +87,6 @@ impl Reader {
         self.metrics(&words);
         for n in &words {
             let t = clean(&n.text);
-            if let Some(h) = LISTS.iter().find(|h| t == **h) {
-                self.list = Some(h);
-                continue;
-            }
-            if ENDS.iter().any(|h| t == *h || t.starts_with(h)) && !t.contains('%') {
-                self.list = None;
-            }
             self.sentence(&t);
             if let Some(rest) = t.strip_prefix("Posted on ") {
                 self.got.posted = Some(rest.trim().to_owned());
@@ -132,7 +113,8 @@ impl Reader {
             if let Some((_, b)) = two_shares(&t, "Non-followersFollowers") {
                 self.got.followers_pct = Some(b);
             }
-            if let (Some(list), Some((name, share))) = (self.list, named_share(n, &words)) {
+            if let (Some(list), Some((name, share))) = (card_of(n, &words), named_share(n, &words))
+            {
                 let to = match list {
                     "Traffic sources" => &mut self.got.traffic,
                     "Gender" => &mut self.got.gender,
@@ -151,10 +133,9 @@ impl Reader {
         new
     }
 
-    /// Another tab: its lists start afresh.
-    pub fn next_tab(&mut self) {
-        self.list = None;
-    }
+    /// Another tab. Each list is told by the card that holds its lines, whatever was read
+    /// before: nothing to forget.
+    pub fn next_tab(&mut self) {}
 
     /// What was read; None when nothing was (the screen kept its words to itself).
     pub fn done(self) -> Option<PostInsights> {
@@ -265,6 +246,23 @@ fn two_shares(t: &str, names: &str) -> Option<(f64, f64)> {
     Some((a, b))
 }
 
+/// The list a line belongs to: the smallest card around it titled like one ("Age", "Traffic
+/// sources"…). Scrolled down, a card's box is cut to the screen but still holds its lines.
+fn card_of(n: &Node, words: &[&Node]) -> Option<&'static str> {
+    words
+        .iter()
+        .filter(|c| c.rect != n.rect && inside(n.rect, c.rect))
+        .filter_map(|c| {
+            let t = clean(&c.text);
+            LISTS
+                .iter()
+                .find(|h| **h == t)
+                .map(|h| (c.rect.width * c.rect.height, *h))
+        })
+        .min_by_key(|(area, _)| *area)
+        .map(|(_, h)| h)
+}
+
 /// A line of a list: its box says "18 - 2445%", and holds "45%" on its own: the name is what
 /// comes before that.
 fn named_share(n: &Node, words: &[&Node]) -> Option<(String, f64)> {
@@ -349,6 +347,7 @@ mod tests {
                 1008,
                 380,
             ),
+            n("Traffic sources", 24, 950, 1056, 1450),
             n("Traffic sources", 72, 1000, 400, 1060),
             n("For You", 72, 1100, 400, 1150),
             n("For You95.4%", 72, 1100, 1008, 1200),
@@ -356,6 +355,7 @@ mod tests {
             n("Other", 72, 1250, 400, 1300),
             n("Other1.7%", 72, 1250, 1008, 1350),
             n("1.7%", 900, 1250, 1008, 1300),
+            n("Search queries", 24, 1480, 1056, 1850),
             n("Search queries", 72, 1500, 400, 1560),
             n("pixelheist", 72, 1600, 400, 1650),
             n("pixelheist100.0%", 72, 1600, 1008, 1700),
