@@ -423,6 +423,10 @@ impl Hive {
         let posts = self.read_on_phone(account, only, max, insights, say)?;
         let shot = posts.iter().filter(|p| !p.captures.is_empty()).count();
         let read = |p: &OwnPost, say: &mut dyn FnMut(&str)| -> Option<serde_json::Value> {
+            // read box by box on the phone; pictures only when its words stayed hidden
+            if let Some(i) = &p.insights {
+                return serde_json::to_value(i).ok();
+            }
             if p.captures.is_empty() {
                 return None;
             }
@@ -443,7 +447,7 @@ impl Hive {
             }
         };
         if shot > 0 {
-            say(&format!("reading {shot} analyses"));
+            say(&format!("reading {shot} analyses off their pictures"));
         }
         let mut out = Vec::with_capacity(posts.len());
         for mut p in posts {

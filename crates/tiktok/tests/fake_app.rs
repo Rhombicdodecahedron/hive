@@ -1,8 +1,9 @@
 //! The TikTok flow against a pretend TikTok: a few screens that answer the built-in selectors
 //! the way the real app does, so the flow's logic is checked without a phone.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
+use std::rc::Rc;
 use std::time::Duration;
 
 use hive_core::{
@@ -33,6 +34,10 @@ enum Screen {
 }
 
 struct FakeTikTok {
+    /// The analysis's tab shown: 0 overview, 1 viewers, 2 engagement.
+    tab: u8,
+    /// Shared with the device: a screen reader was on a moment.
+    revealed: Rc<Cell<bool>>,
     screen: Screen,
     current: String,
     accounts: Vec<String>,
@@ -84,6 +89,8 @@ struct FakeTikTok {
 impl FakeTikTok {
     fn new(current: &str, accounts: &[&str]) -> Self {
         Self {
+            tab: 0,
+            revealed: Rc::new(Cell::new(false)),
             screen: Screen::Home,
             current: current.into(),
             accounts: accounts.iter().map(|s| s.to_string()).collect(),
@@ -361,7 +368,10 @@ impl Ui for FakeTikTok {
         use Screen::*;
         match el.0.as_str() {
             "name_btn" => self.screen = Switcher,
-            "more_insights" => self.screen = Analysis,
+            "more_insights" => {
+                self.screen = Analysis;
+                self.tab = 0;
+            }
             c if c.starts_with("tile:") => {
                 self.playing = c[5..].parse().unwrap();
                 self.screen = Player;
@@ -430,6 +440,15 @@ impl Ui for FakeTikTok {
     }
 
     fn tap(&mut self, x: i32, y: i32) -> Result<()> {
+        if self.screen == Screen::Analysis && (268..=1003).contains(&y) {
+            self.tab = if x >= 827 {
+                2
+            } else if x >= 597 {
+                1
+            } else {
+                self.tab
+            };
+        }
         if self.screen == Screen::Picker {
             let hit = (0..self.gallery).find(|i| {
                 let r = Self::circle(*i);
@@ -477,6 +496,35 @@ impl Ui for FakeTikTok {
         Ok((1080, 2400))
     }
     fn source(&mut self) -> Result<String> {
+        if self.screen == Screen::Analysis && self.revealed.get() {
+            // the boxes as a real phone declares them, once a screen reader has been on
+            let tab = self.tab;
+            let (_, views) = &self.videos[self.playing];
+            return Ok(match tab {
+                0 => format!(
+                    r#"<hierarchy>
+<X.LynxFlattenUI text="Posted on Dec 9, 2026, 8:08&#8239;PM" bounds="[0,236][1080,914]"/>
+<X.UIView text="54.08s" bounds="[420,296][660,617]"/>
+<X.FlattenUIText text="Viewers" bounds="[597,946][827,1003]"/>
+<X.FlattenUIText text="Engagement" bounds="[827,946][1080,1003]"/>
+<X.LynxFlattenUI text="{views}" bounds="[72,1553][528,1781]"/>
+<X.FlattenUIText text="Video views" bounds="[110,1582][333,1645]"/>
+<X.LynxFlattenUI text="6.7s" bounds="[72,1805][528,2033]"/>
+<X.FlattenUIText text="Average watch time" bounds="[110,1834][477,1897]"/>
+</hierarchy>"#
+                ),
+                1 => r#"<hierarchy>
+<X.FlattenUIText text="Viewers" bounds="[597,268][827,325]"/>
+<X.FlattenUIText text="Engagement" bounds="[827,268][1080,325]"/>
+<X.UIView text="97%3%Non-followersFollowers" bounds="[72,1098][1008,1278]"/>
+</hierarchy>"#
+                    .into(),
+                _ => r#"<hierarchy>
+<X.LynxFlattenUI text="Most viewers liked this video at 0:29. Check out the moment." bounds="[72,875][1008,1037]"/>
+</hierarchy>"#
+                    .into(),
+            });
+        }
         if self.screen != Screen::Player {
             return Ok("<hierarchy/>".into());
         }
@@ -523,6 +571,10 @@ impl Ui for FakeTikTok {
 struct FakeDevice {
     serial: Serial,
     calls: RefCell<Vec<String>>,
+    /// What `pm list packages` says.
+    packages: String,
+    /// A screen reader was on a moment: the analysis declares its words from then on.
+    revealed: Rc<Cell<bool>>,
 }
 
 impl Device for FakeDevice {
@@ -531,8 +583,15 @@ impl Device for FakeDevice {
     }
     fn shell(&self, script: &str) -> Result<String> {
         self.calls.borrow_mut().push(script.into());
+        if script.contains("accessibility_enabled 1") {
+            self.revealed.set(true);
+        }
         Ok(if script.contains("input_method") {
             "0".into()
+        } else if script.starts_with("pm list packages") {
+            self.packages.clone()
+        } else if script.starts_with("settings get") {
+            "null".into()
         } else {
             String::new()
         })
@@ -579,6 +638,8 @@ fn device() -> FakeDevice {
     FakeDevice {
         serial: Serial::new("PHONE1").unwrap(),
         calls: RefCell::new(vec![]),
+        packages: String::new(),
+        revealed: Rc::new(Cell::new(false)),
     }
 }
 
@@ -940,6 +1001,49 @@ fn reads_the_accounts_own_videos_newest_first() {
         .unwrap();
     assert_eq!(two.len(), 2);
     assert!(two.iter().all(|p| p.captures.is_empty()), "none asked for");
+}
+
+#[test]
+fn the_analysis_is_read_box_by_box_once_a_screen_reader_was_on() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.videos = vec![("Course poursuite #backrooms".into(), 448)];
+    let mut dev = device();
+    dev.packages =
+        "package:com.android.chrome\npackage:com.samsung.android.accessibility.talkback\n".into();
+    dev.revealed = ui.revealed.clone();
+    let mut said = Vec::new();
+    let mut say = |s: &str| said.push(s.to_owned());
+    let h = Handle::new("pixelheist").unwrap();
+    let posts = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .read_own_posts(&h, 10, 1)
+        .unwrap();
+    let i = posts[0].insights.clone().expect("read from its boxes");
+    assert_eq!((i.views, i.avg_watch_secs), (Some(448.0), Some(6.7)));
+    assert_eq!(i.duration_secs, Some(54.08));
+    assert_eq!(i.followers_pct, Some(3.0), "the Viewers tab");
+    assert_eq!(i.likes_peak_secs, Some(29.0), "the Engagement tab");
+    assert!(posts[0].captures.is_empty(), "no pictures needed");
+    let calls = dev.calls.borrow();
+    let on = calls
+        .iter()
+        .position(|c| c.contains("accessibility_enabled 1"))
+        .expect("a screen reader on");
+    let off = calls
+        .iter()
+        .position(|c| c.contains("settings delete secure enabled_accessibility_services"))
+        .expect("and put back as it was (unset)");
+    assert!(on < off);
+    assert!(
+        calls[off].contains("accessibility_enabled 0")
+            && calls[off].contains("am force-stop com.samsung.android.accessibility.talkback")
+    );
+    assert!(
+        calls[on].contains("com.samsung.android.accessibility.talkback/"),
+        "{}",
+        calls[on]
+    );
+    assert_eq!(ui.screen, Screen::Home, "back on the profile");
 }
 
 #[test]

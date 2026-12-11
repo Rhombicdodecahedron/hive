@@ -46,9 +46,28 @@ pub struct OwnPosts {
     /// The button under one's own video that opens its "Video analysis".
     #[serde(default = "insights_more")]
     pub insights_more: String,
-    /// Screens of the analysis kept per video, scrolling down between them.
+    /// Screens of the analysis kept per video, scrolling down between them, when its words
+    /// can't be read.
     #[serde(default = "insights_screens")]
     pub insights_screens: u32,
+    /// Screen readers to turn on for a moment so the analysis declares its words: the first
+    /// one installed is used.
+    #[serde(default = "screen_readers")]
+    pub screen_readers: Vec<String>,
+    /// The analysis's tabs read after its overview.
+    #[serde(default = "insights_tabs")]
+    pub insights_tabs: Vec<String>,
+}
+
+fn screen_readers() -> Vec<String> {
+    vec![
+        "com.samsung.android.accessibility.talkback/com.samsung.android.marvin.talkback.TalkBackService".into(),
+        "com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService".into(),
+    ]
+}
+
+fn insights_tabs() -> Vec<String> {
+    vec!["Viewers".into(), "Engagement".into()]
 }
 
 fn insights_more() -> String {
@@ -121,6 +140,13 @@ pub struct Timeouts {
     /// The analysis draws itself (nothing in its XML to wait for).
     #[serde(default = "insights_wait")]
     pub insights: f64,
+    /// A screen reader stays on that long for the analysis to declare its words.
+    #[serde(default = "reveal_wait")]
+    pub reveal: f64,
+}
+
+fn reveal_wait() -> f64 {
+    3.0
 }
 
 fn insights_wait() -> f64 {

@@ -3,9 +3,11 @@
 //! calls things on screen lives in `selectors.toml`, so a TikTok update means editing a file,
 //! not the code.
 
+mod analysis;
 mod app;
 mod flow;
 mod screen;
 
+pub use analysis::PostInsights;
 pub use app::App;
 pub use flow::{OwnPost, TikTok};

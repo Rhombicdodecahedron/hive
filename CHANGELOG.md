@@ -3,6 +3,16 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.11.0 (2026-12-11)
+
+- A video's analysis is read box by box, no pictures: TikTok draws that screen and declares its
+  words to Android only once a screen reader has been on, so hive turns the phone's TalkBack on
+  for three seconds, puts every setting back as it was (and clears what TalkBack leaves on
+  top), then reads each tab scrolled down. Besides the key metrics and traffic: the average
+  share watched, the second most viewers stop at, the second most like it at, searches, total
+  viewers, new viewers and followers' shares, gender, ages and locations. Pictures read by the
+  studio's LLM remain for a phone without a screen reader.
+
 ## 0.10.1 (2026-12-11)
 
 - Reading an account's videos found none since TikTok stopped writing the views beside the

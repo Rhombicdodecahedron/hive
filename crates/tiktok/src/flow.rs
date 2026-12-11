@@ -7,6 +7,7 @@ use hive_core::{
 };
 use rand::Rng;
 
+use crate::analysis::{PostInsights, Reader};
 use crate::app::{App, OwnPosts};
 use crate::screen::{self, Node};
 
@@ -52,9 +53,12 @@ fn fills(grid: Rect, boxes: &[Rect]) -> bool {
 }
 
 /// What one of the account's own videos shows under it and beside it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct OwnPost {
-    /// Pictures of its "Video analysis", when asked for: the screen has no text to read.
+    /// Its "Video analysis", read box by box, when asked for.
+    #[serde(skip)]
+    pub insights: Option<PostInsights>,
+    /// Pictures of that analysis when its words couldn't be read, for an LLM to.
     #[serde(skip)]
     pub captures: Vec<Vec<u8>>,
     /// The caption as shown; `cut` when TikTok cut it ("…more"): then it is its start only.
@@ -127,6 +131,7 @@ fn read_player(nodes: &[Node], o: &OwnPosts) -> Option<OwnPost> {
         })
         .unwrap_or(0);
     Some(OwnPost {
+        insights: None,
         captures: Vec::new(),
         cut: without.is_some(),
         caption: without.unwrap_or(raw),
@@ -743,7 +748,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 p.caption.chars().take(40).collect::<String>()
             ));
             if posts.len() < insights {
-                p.captures = self.analysis()?;
+                (p.insights, p.captures) = self.analysis()?;
             }
             posts.push(p);
             if posts.len() >= max {
@@ -764,33 +769,44 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         Ok(posts)
     }
 
-    /// Pictures of the open video's "Video analysis", then back to the video. None when the
+    /// The open video's "Video analysis", read box by box (each tab, scrolled down), then
+    /// back to the video; pictures of it instead when its words stay hidden. Nothing when the
     /// video has none yet (too young): its counts are enough.
-    fn analysis(&mut self) -> Result<Vec<Vec<u8>>> {
+    fn analysis(&mut self) -> Result<(Option<PostInsights>, Vec<Vec<u8>>)> {
         let o = self.app.own_posts.clone();
         let t = self.app.timeouts.clone();
         let Some(more) = self.find1(&o.insights_more, 0.0)? else {
-            return Ok(Vec::new());
+            return Ok((None, Vec::new()));
         };
         self.tap(&more)?;
         thread::sleep(App::secs(t.insights));
-        let (w, h) = self.ui.screen_size()?;
-        let mut shots = Vec::new();
-        for k in 0..o.insights_screens.max(1) {
-            self.cancel.check()?;
-            if k > 0 {
-                self.ui.swipe(
-                    Rect {
-                        x: w / 10,
-                        y: h / 4,
-                        width: w * 8 / 10,
-                        height: h / 2,
-                    },
-                    Direction::Up,
-                )?;
-                thread::sleep(Duration::from_millis(1200));
+        let mut reader = Reader::default();
+        if self.reveal()? {
+            self.read_tab(&mut reader)?;
+            for tab in &o.insights_tabs {
+                let nodes = screen::nodes(&self.ui.source()?);
+                let Some(n) = nodes.iter().find(|n| n.text.trim() == tab) else {
+                    continue;
+                };
+                let (x, y) = n.rect.center();
+                self.tap_at(x, y, false)?;
+                thread::sleep(Duration::from_millis(1500));
+                reader.next_tab();
+                self.read_tab(&mut reader)?;
             }
-            shots.push(self.dev.screencap()?);
+        }
+        let read = reader.done();
+        let mut shots = Vec::new();
+        if read.is_none() {
+            let (w, h) = self.ui.screen_size()?;
+            for k in 0..o.insights_screens.max(1) {
+                self.cancel.check()?;
+                if k > 0 {
+                    self.ui.swipe(scroll_area(w, h), Direction::Up)?;
+                    thread::sleep(Duration::from_millis(1200));
+                }
+                shots.push(self.dev.screencap()?);
+            }
         }
         self.back()?;
         if self.find1(&o.own_marker, t.video)?.is_none() {
@@ -799,8 +815,94 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                     .into(),
             ));
         }
-        (self.say)(&format!("{} pictures of its analysis", shots.len()));
-        Ok(shots)
+        (self.say)(&if read.is_some() {
+            "its analysis read".to_owned()
+        } else {
+            format!("{} pictures of its analysis", shots.len())
+        });
+        Ok((read, shots))
+    }
+
+    /// One tab of the analysis, scrolled down until nothing new shows.
+    fn read_tab(&mut self, reader: &mut Reader) -> Result<()> {
+        let (w, h) = self.ui.screen_size()?;
+        for k in 0..8 {
+            self.cancel.check()?;
+            let nodes = screen::nodes(&self.ui.source()?);
+            if !reader.read(&nodes) && k > 0 {
+                break;
+            }
+            self.ui.swipe(scroll_area(w, h), Direction::Up)?;
+            thread::sleep(Duration::from_millis(1200));
+        }
+        Ok(())
+    }
+
+    /// TikTok's analysis declares its words to Android only once a screen reader has been on:
+    /// the first one installed is turned on for a moment, then everything is put back as it
+    /// was, and what it left on top (its tutorial, a permission it asks for) goes away. False
+    /// when the phone has none.
+    fn reveal(&mut self) -> Result<bool> {
+        let o = self.app.own_posts.clone();
+        let installed = self.dev.shell("pm list packages")?;
+        let has = |svc: &&String| {
+            let pkg = svc.split('/').next().unwrap_or_default();
+            installed
+                .lines()
+                .any(|l| l.trim() == format!("package:{pkg}"))
+        };
+        let Some(svc) = o.screen_readers.iter().find(has).cloned() else {
+            return Ok(false);
+        };
+        let pkg = svc.split('/').next().unwrap_or_default().to_owned();
+        let before = setting(
+            &self
+                .dev
+                .shell("settings get secure enabled_accessibility_services")?,
+        );
+        let was_on = setting(
+            &self
+                .dev
+                .shell("settings get secure accessibility_enabled")?,
+        );
+        if before.split(':').any(|s| s == svc) {
+            // already on: the words are there
+            return Ok(true);
+        }
+        let list = if before.is_empty() {
+            svc.clone()
+        } else {
+            format!("{before}:{svc}")
+        };
+        let on = self.dev.shell(&format!(
+            "settings put secure enabled_accessibility_services {list}; settings put secure accessibility_enabled 1"
+        ));
+        thread::sleep(App::secs(self.app.timeouts.reveal));
+        // put back as it was, whatever happened above
+        let services = if before.is_empty() {
+            "settings delete secure enabled_accessibility_services".to_owned()
+        } else {
+            format!("settings put secure enabled_accessibility_services {before}")
+        };
+        let enabled = if was_on.is_empty() {
+            "0"
+        } else {
+            was_on.as_str()
+        };
+        self.dev.shell(&format!(
+            "{services}; settings put secure accessibility_enabled {enabled}; am force-stop {pkg}"
+        ))?;
+        on?;
+        thread::sleep(Duration::from_millis(800));
+        for _ in 0..2 {
+            let front = self.dev.shell("dumpsys window | grep mCurrentFocus")?;
+            if !(front.contains("permissioncontroller") || front.contains(&pkg)) {
+                break;
+            }
+            self.ui.key(keycode::BACK)?;
+            thread::sleep(Duration::from_millis(800));
+        }
+        Ok(true)
     }
 
     // --- the picker ---------------------------------------------------------------------------
@@ -1492,5 +1594,25 @@ mod label_tests {
             "@gta6.moments_"
         );
         assert_eq!(super::label_handle("@nightclips"), "@nightclips");
+    }
+}
+
+/// A setting as `settings get` prints it; unset ("null") is empty.
+fn setting(out: &str) -> String {
+    let v = out.trim();
+    if v == "null" {
+        String::new()
+    } else {
+        v.to_owned()
+    }
+}
+
+/// Where a finger scrolls a screen up: its middle half.
+fn scroll_area(w: i32, h: i32) -> Rect {
+    Rect {
+        x: w / 10,
+        y: h / 4,
+        width: w * 8 / 10,
+        height: h / 2,
     }
 }
