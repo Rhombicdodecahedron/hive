@@ -35,9 +35,20 @@ first second decides if people stay.
 payoff and the whole reaction to it, until it settles.
 - The hook is the line written on top of the clip: short (under 60 characters), in the \
 video's language, in the words of the audience: \"When you…\", \"X players when…\", \
-\"What happens when…\". No clickbait the clip doesn't deliver.
-- The caption is the post's description: one or two sentences in the video's language, an \
-emoji at most two, then 3 to 5 hashtags.";
+\"What happens when…\". No clickbait the clip doesn't deliver.";
+
+/// How the post's description and its hashtags are written. Said after the rules, even an
+/// account's own: TikTok's search reads the description, the words on screen and the words
+/// said, and the hashtags only sort a video, they don't push it.
+pub const CAPTION: &str = "\
+The caption is the post's description, in the video's language. Its first words are what \
+people would type to find the clip: the game and the kind of moment (\"Backrooms jumpscare\", \
+\"GTA 6 crash\"), then one sentence about this clip, an emoji at most two. Then 3 to 5 \
+hashtags, in this order: the game (#backrooms), the kind of moment (#jumpscare, #fail, \
+#fourire), one broad tag of its community (#twitchfr, #gamingfr or #gaming), then the \
+account's own when its rules give some. Write them as people search them: lowercase, no \
+spaces, no accents. Never #fyp, #foryou, #pourtoi, #viral or a tag that says nothing about \
+the clip.";
 
 /// Said whenever the transcript has `[loud]` lines.
 pub const LOUD: &str = "\
@@ -65,8 +76,10 @@ prefer those moments when what is said backs them up.
 
 Leave out: long quiet play, menus and loading screens, talk about the stream itself \
 (schedule, subs, giveaways, the setup) unless it is funny on its own, and any moment whose \
-peak or reaction isn't inside the clip. The hook names the story, not the game: \"He thought \
-the door was locked…\", not \"Horror game moment\".";
+peak or reaction isn't inside the clip. The hook names the story, not just the game: \"He \
+thought the door was locked…\", not \"Horror game moment\"; it may open on the game's name \
+when that stays short (\"Backrooms : he thought the door was locked…\"), which helps people \
+searching for the game find it.";
 
 /// Said when the audience already pointed at moments: viewers' clips, parts watched again.
 pub const SIGNALS: &str = "\
@@ -91,9 +104,16 @@ rise, the payoff that shows on screen or is heard (the scare, the fail, the clut
 punchline, the twist) and the reaction to it. Start on the first second of the setup, never \
 on silence or small talk. End once the reaction has played out: the scream ends, the laugh \
 dies down, the last line about it lands; never in the middle of a sentence, a laugh or the \
-action. Give it the time it needs: a story cut short loses the viewer more than a few \
-seconds more. Up to 4 parts, in order, \
-to cut what drags between the beats, in the length asked.
+action, and never on a goodbye or talk about something else: ending on the reaction lets \
+the clip loop back to its start without a seam. Give it the time it needs: a story cut \
+short loses the viewer more than a few seconds more. Up to 4 parts, in order, to cut what \
+drags between the beats, in the length asked.
+
+Open on the peak (open_on_peak true) when the payoff is an instant you see or hear at once, \
+with no setup needed to feel it: a jump scare, a scream, a crash, a fall, a fail. The clip \
+then opens on 1.5 seconds of it before going back to the setup, so the first second makes \
+people stay to see how it came. Never for a punchline, a twist or a reveal the setup must \
+lead to: shown first, it spoils it. Give the payoff's exact second in beats.
 
 Score each from 0 to 10, honestly (most moments are 4 to 7): hook (do the first 2 seconds make \
 you stay), story (setup, payoff and reaction all inside, in order), emotion (laugh, shock, \
@@ -107,6 +127,7 @@ the camera or reacts, a \"face\"; on the game's peak, a \"zoom\"; on a jump scar
 
 Answer with JSON only:
 {\"keep\": true|false, \"segments\": [[\"mm:ss.s\", \"mm:ss.s\"]], \"hook\": \"…\", \
+\"open_on_peak\": true|false, \
 \"effects\": [{\"kind\": \"zoom|face|cam|scare\", \"at\": \"mm:ss.s\", \"until\": \"mm:ss.s\", \"size\": 0.35-0.95}], \
 \"beats\": {\"setup\": \"mm:ss.s\", \"payoff\": \"mm:ss.s\", \"reaction_end\": \"mm:ss.s\"}, \
 \"scores\": {\"hook\": 0-10, \"story\": 0-10, \"emotion\": 0-10, \"alone\": 0-10}, \
@@ -180,10 +201,10 @@ pub fn pick_system(rules: &str, guidelines: &str) -> String {
         rules.trim()
     };
     if guidelines.trim().is_empty() {
-        rules.to_owned()
+        format!("{rules}\n\n{CAPTION}")
     } else {
         format!(
-            "{rules}\n\nThis account's own rules:\n{}",
+            "{rules}\n\n{CAPTION}\n\nThis account's own rules:\n{}",
             guidelines.trim()
         )
     }
@@ -282,15 +303,19 @@ pub fn review_user(m: &Moment) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{RULES, pick_system, pick_user};
+    use super::{CAPTION, RULES, pick_system, pick_user};
 
     #[test]
     fn other_rules_replace_the_built_in_ones_and_guidelines_follow() {
-        assert_eq!(pick_system("", ""), RULES);
+        assert_eq!(pick_system("", ""), format!("{RULES}\n\n{CAPTION}"));
         let own = pick_system("Only fails.", "#gta6");
         assert!(
             own.starts_with("Only fails.") && own.ends_with("#gta6"),
             "{own}"
+        );
+        assert!(
+            own.contains(CAPTION),
+            "the caption's rules stay with an account's own: {own}"
         );
         assert!(!own.contains("What works"));
     }

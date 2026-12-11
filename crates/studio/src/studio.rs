@@ -461,7 +461,10 @@ impl Studio {
             })?;
             for m in moments {
                 match m.validated(duration, opts.min, opts.max) {
-                    Ok(m) => found.push(m),
+                    Ok(mut m) => {
+                        m.caption = moment::tidy_tags(&m.caption, &opts.guidelines);
+                        found.push(m)
+                    }
                     Err(why) => say(&format!("left out a moment: {why}")),
                 }
             }
@@ -640,6 +643,7 @@ impl Studio {
             if let Some(effects) = &story.effects {
                 better.effects = crate::moment::keep_effects(effects.clone(), &better.segments);
             }
+            better.tease = story.tease;
             // the second look's scores rank the clips; a first pass score is out of 10 too
             better.score = story.score().unwrap_or(better.score);
             if !story.segments.is_empty() {
@@ -781,15 +785,26 @@ impl Studio {
         if let Some(dir) = out.parent() {
             fs::create_dir_all(dir).map_err(|e| Error::write(dir, e))?;
         }
-        let beats = crate::template::beats(&m.effects, &segments);
+        let mut beats = crate::template::beats(&m.effects, &segments);
+        // the peak first, then the story from its setup: the effects move on with the story
+        let mut played = segments.clone();
+        let tease = m.tease.and_then(|t| teaser(t, &segments));
+        if let Some(t) = &tease {
+            for b in &mut beats {
+                b.from += t.len();
+                b.to += t.len();
+            }
+            played.insert(0, *t);
+        }
         self.media
-            .render(video, &segments, &words, &m.hook, &self.layout, &beats, out)?;
+            .render(video, &played, &words, &m.hook, &self.layout, &beats, out)?;
         let seconds = self.media.duration(out)?;
         Ok(Made {
             file: out.to_path_buf(),
             seconds,
             moment: Moment {
                 segments,
+                tease: tease.map(|_| m.tease).unwrap_or_default(),
                 ..m.clone()
             },
         })
@@ -979,6 +994,20 @@ fn fold(c: char) -> Vec<char> {
     vec![base]
 }
 
+/// How long the clip opens on its peak before the story starts.
+const TEASE: f64 = 1.6;
+
+/// The opening on the peak at `t`: from just before it, within the clip's own parts and well
+/// after its start (a peak in the first seconds already opens the clip).
+fn teaser(t: f64, segments: &[Segment]) -> Option<Segment> {
+    let first = segments.first()?.start;
+    let part = segments.iter().find(|s| s.start <= t && t < s.end)?;
+    (t - first >= 5.0).then(|| Segment {
+        start: (t - 0.3).max(part.start),
+        end: (t - 0.3).max(part.start) + TEASE.min(part.end - (t - 0.3).max(part.start)),
+    })
+}
+
 /// Add the clip's section to `captions.md` (replacing an older one for the same file).
 pub fn write_caption(dir: &Path, clip: &Made, title: &str) -> Result<()> {
     let path = dir.join("captions.md");
@@ -1060,6 +1089,7 @@ mod tests {
 
     fn moment(segs: &[(f64, f64)]) -> Moment {
         Moment {
+            tease: None,
             segments: segs
                 .iter()
                 .map(|&(start, end)| Segment { start, end })
@@ -1109,6 +1139,32 @@ mod tests {
             "quand-t-as-6-etoiles-dans-gta-6"
         );
         assert_eq!(slug("💀"), "clip");
+    }
+
+    #[test]
+    fn the_opening_on_the_peak_stays_inside_the_clip() {
+        let segs = [
+            Segment {
+                start: 10.0,
+                end: 20.0,
+            },
+            Segment {
+                start: 30.0,
+                end: 31.0,
+            },
+        ];
+        let t = teaser(18.0, &segs).unwrap();
+        assert!(
+            (t.start - 17.7).abs() < 1e-9 && (t.end - 19.3).abs() < 1e-9,
+            "{t:?}"
+        );
+        assert!(
+            teaser(12.0, &segs).is_none(),
+            "a peak in the first seconds already opens it"
+        );
+        assert!(teaser(25.0, &segs).is_none(), "a peak cut out of the clip");
+        let short = teaser(30.5, &segs).unwrap();
+        assert!(short.end <= 31.0 + 1e-9, "never past its part: {short:?}");
     }
 
     #[test]

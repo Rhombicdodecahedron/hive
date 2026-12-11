@@ -333,6 +333,7 @@ fn a_streams_clip_has_its_webcam_on_top_and_ends_on_the_channel() {
     let stream = hive_studio::render::Stream::new([0.7, 0.0, 0.3, 0.3], "skeesox", None).unwrap();
     let studio = Studio::new(dir.join("work"), None, None).with_stream(Some(stream));
     let m = hive_studio::Moment {
+        tease: None,
         segments: vec![hive_studio::Segment {
             start: 5.0,
             end: 15.0,
@@ -369,6 +370,42 @@ fn a_streams_clip_has_its_webcam_on_top_and_ends_on_the_channel() {
 }
 
 #[test]
+fn a_clip_that_opens_on_its_peak_plays_it_first_then_the_story() {
+    if !ffmpeg() {
+        eprintln!("ffmpeg isn't installed: skipped");
+        return;
+    }
+    let dir = temp("tease");
+    let src = video(&dir);
+    let studio = Studio::new(dir.join("work"), None, None);
+    let m = hive_studio::Moment {
+        tease: Some(12.0),
+        segments: vec![hive_studio::Segment {
+            start: 4.0,
+            end: 14.0,
+        }],
+        hook: "Il crie".into(),
+        caption: "#backrooms".into(),
+        kind: String::new(),
+        why: String::new(),
+        score: 8.0,
+        effects: Vec::new(),
+    };
+    let made = studio.make(&src, &[], &m, &dir.join("clip.mp4")).unwrap();
+    assert!(
+        (made.seconds - 12.8).abs() < 0.6,
+        "1.6 s of the peak, then the 10 s story and 1.2 s of reaction: {}",
+        made.seconds
+    );
+    assert_eq!(made.moment.tease, Some(12.0));
+    assert_eq!(
+        made.moment.segments.len(),
+        1,
+        "the story's parts, the opening apart"
+    );
+}
+
+#[test]
 fn two_creators_cameras_go_on_top_and_nothing_is_added_at_the_end() {
     if !ffmpeg() {
         eprintln!("ffmpeg isn't installed: skipped");
@@ -384,6 +421,7 @@ fn two_creators_cameras_go_on_top_and_nothing_is_added_at_the_end() {
     .unwrap();
     let studio = Studio::new(dir.join("work"), None, None).with_stream(Some(cams));
     let m = hive_studio::Moment {
+        tease: None,
         segments: vec![hive_studio::Segment {
             start: 5.0,
             end: 15.0,
@@ -509,6 +547,7 @@ fn a_clip_follows_its_template() {
     .unwrap();
     let studio = Studio::new(dir.join("work"), None, None).with_template(Some(t));
     let m = hive_studio::Moment {
+        tease: None,
         // two parts: a cut at 5 s of the clip, and every effect
         segments: vec![
             hive_studio::Segment {
@@ -623,6 +662,7 @@ fn a_dark_game_lit_by_a_lamp_is_kept_a_black_screen_isnt_unless_asked() {
     let src = lit_dark(&dir);
     let studio = Studio::new(dir.join("work"), None, None);
     let moment = |a: f64, b: f64| Moment {
+        tease: None,
         segments: vec![Segment { start: a, end: b }],
         hook: "h".into(),
         caption: String::new(),

@@ -50,6 +50,10 @@ pub struct Moment {
     /// What the edit does at its high points, a template's clips only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
+    /// The second of the video where the peak is, when the clip opens on it (a scream, a
+    /// crash) before going back to the setup; None: it plays in order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tease: Option<f64>,
 }
 
 /// An effect at a time of the source: "zoom" (a slow push in on the peak), "cam" (the
@@ -181,6 +185,8 @@ pub struct Story {
     pub why: String,
     /// The edit's effects, placed from what the frames show; None: left as proposed.
     pub effects: Option<Vec<Effect>>,
+    /// The peak to open the clip on, when it should open on it.
+    pub tease: Option<f64>,
 }
 
 impl Story {
@@ -227,7 +233,86 @@ pub fn parse_story(answer: &str) -> Option<Story> {
             .get("effects")
             .and_then(Value::as_array)
             .map(|l| effects(l)),
+        tease: v
+            .get("open_on_peak")
+            .and_then(Value::as_bool)
+            .filter(|&open| open)
+            .and_then(|_| v.get("beats")?.get("payoff"))
+            .and_then(time),
     })
+}
+
+/// Tags that say nothing about a clip: TikTok sorts videos with hashtags, these sort nothing.
+const EMPTY_TAGS: &[&str] = &[
+    "fyp",
+    "foryou",
+    "foryoupage",
+    "fy",
+    "pourtoi",
+    "pt",
+    "viral",
+    "xyzbca",
+    "trending",
+    "tiktok",
+    "explore",
+    "explorepage",
+];
+
+/// The most hashtags a post keeps, the account's own aside.
+const MOST_TAGS: usize = 5;
+
+/// The description with its hashtags put in order: the empty ones and the doubles out, the
+/// account's own (the hashtags in its `rules`) always in, at the end, and the rest cut to
+/// five tags in all. The words before the hashtags stay as written.
+pub fn tidy_tags(caption: &str, rules: &str) -> String {
+    let tag = |w: &str| {
+        let t = w
+            .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_')
+            .trim_start_matches('#')
+            .to_lowercase();
+        (w.starts_with('#') && !t.is_empty()).then_some(t)
+    };
+    let own: Vec<String> = rules.split_whitespace().filter_map(tag).collect();
+    let words: Vec<&str> = caption.split_whitespace().collect();
+    // the hashtags at the end are the post's tags; one inside a sentence stays in it
+    let tail = words
+        .iter()
+        .rposition(|w| tag(w).is_none())
+        .map_or(0, |i| i + 1);
+    let text: Vec<&str> = words[..tail]
+        .iter()
+        .copied()
+        .filter(|w| tag(w).is_none_or(|t| !EMPTY_TAGS.contains(&t.as_str())))
+        .collect();
+    let mut seen: Vec<String> = text.iter().filter_map(|w| tag(w)).collect();
+    let mut tags: Vec<String> = Vec::new();
+    for t in words[tail..].iter().filter_map(|w| tag(w)) {
+        if !EMPTY_TAGS.contains(&t.as_str()) && !seen.contains(&t) && !own.contains(&t) {
+            seen.push(t.clone());
+            tags.push(t);
+        }
+    }
+    let theirs: Vec<String> =
+        own.iter()
+            .filter(|t| !seen.contains(t))
+            .fold(Vec::new(), |mut v, t| {
+                if !v.contains(t) {
+                    v.push(t.clone());
+                }
+                v
+            });
+    let room = MOST_TAGS.saturating_sub(theirs.len() + seen.len() - tags.len());
+    tags.truncate(room);
+    tags.extend(theirs);
+    let mut out = text.join(" ");
+    for t in tags {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push('#');
+        out.push_str(&t);
+    }
+    out
 }
 
 /// Parts written by a person: `12:03-12:30,13:10.5-13:20`.
@@ -281,6 +366,7 @@ fn moment(v: &Value) -> Option<Moment> {
             .and_then(Value::as_array)
             .map(|list| effects(list))
             .unwrap_or_default(),
+        tease: None,
     })
 }
 
@@ -402,8 +488,40 @@ mod tests {
     }
 
     #[test]
+    fn hashtags_are_put_in_order() {
+        let rules = "Hashtags: #skeesox #twitchfr. Tutoie.";
+        assert_eq!(
+            tidy_tags(
+                "Backrooms jumpscare : il pensait être seul 😱 #Backrooms #jumpscare #fyp #backrooms #horreur #gaming #viral #pourtoi",
+                rules
+            ),
+            "Backrooms jumpscare : il pensait être seul 😱 #backrooms #jumpscare #horreur #skeesox #twitchfr"
+        );
+        // a tag inside a sentence stays there and counts; the account's own are never doubled
+        assert_eq!(
+            tidy_tags("On teste #gta6 ce soir #gta6 #twitchfr #crash", rules),
+            "On teste #gta6 ce soir #crash #skeesox #twitchfr"
+        );
+        assert_eq!(tidy_tags("Juste du texte", ""), "Juste du texte");
+        assert_eq!(tidy_tags("#a #b #c #d #e #f #g", ""), "#a #b #c #d #e");
+    }
+
+    #[test]
+    fn the_second_look_opens_on_the_peak_only_when_asked() {
+        let s =
+            parse_story(r#"{"keep": true, "open_on_peak": true, "beats": {"payoff": "01:02.5"}}"#)
+                .unwrap();
+        assert_eq!(s.tease, Some(62.5));
+        let s =
+            parse_story(r#"{"keep": true, "open_on_peak": false, "beats": {"payoff": "01:02.5"}}"#)
+                .unwrap();
+        assert_eq!(s.tease, None);
+    }
+
+    #[test]
     fn validation_orders_merges_and_checks_length() {
         let m = Moment {
+            tease: None,
             segments: vec![
                 Segment {
                     start: 40.0,
@@ -450,6 +568,7 @@ mod tests {
     #[test]
     fn overlapping_moments_are_the_same_moment() {
         let a = Moment {
+            tease: None,
             segments: vec![Segment {
                 start: 0.0,
                 end: 30.0,

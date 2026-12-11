@@ -140,6 +140,7 @@ fn default_out(video: &Path) -> PathBuf {
 
 fn moment_from(segments: &str, hook: &str, caption: &str) -> Result<Moment> {
     Ok(Moment {
+        tease: None,
         segments: parse_segments(segments)?,
         hook: hook.trim().to_owned(),
         caption: caption.trim().to_owned(),

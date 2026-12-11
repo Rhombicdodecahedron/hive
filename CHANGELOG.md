@@ -3,6 +3,18 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.9.0 (2026-12-11)
+
+- A clip can open on its peak: when the payoff is an instant (a jump scare, a scream, a crash),
+  the second look asks to show 1.6 s of it first, then the story from its setup. Never for a
+  punchline or a twist, which it would spoil.
+- The description starts with what people type to find the clip (the game and the kind of
+  moment), as TikTok's search reads it; the hook may open on the game's name.
+- Hashtags put in order: 3 to 5 (the game, the kind of moment, a broad one, the account's
+  own), the account's own always in, doubles and empty tags (#fyp, #pourtoi, #viral) out.
+  Said even with an account's own prompt.
+- Clips end on the reaction, never on a goodbye, so they loop back to their start.
+
 ## 0.8.2 (2026-12-11)
 
 - `hive clips` says which config file its `[studio]` settings come from, names a key there
