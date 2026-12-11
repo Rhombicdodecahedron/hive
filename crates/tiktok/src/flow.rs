@@ -1584,19 +1584,6 @@ fn label_handle(raw: &str) -> String {
     format!("{at}{handle}")
 }
 
-#[cfg(test)]
-mod label_tests {
-    #[test]
-    fn the_label_keeps_only_the_handle() {
-        assert_eq!(super::label_handle("@gta6moments\u{fffc}"), "@gta6moments");
-        assert_eq!(
-            super::label_handle(" @gta6.moments_ \u{fffc} "),
-            "@gta6.moments_"
-        );
-        assert_eq!(super::label_handle("@nightclips"), "@nightclips");
-    }
-}
-
 /// A setting as `settings get` prints it; unset ("null") is empty.
 fn setting(out: &str) -> String {
     let v = out.trim();
@@ -1614,5 +1601,18 @@ fn scroll_area(w: i32, h: i32) -> Rect {
         y: h / 4,
         width: w * 8 / 10,
         height: h / 2,
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    #[test]
+    fn the_label_keeps_only_the_handle() {
+        assert_eq!(super::label_handle("@gta6moments\u{fffc}"), "@gta6moments");
+        assert_eq!(
+            super::label_handle(" @gta6.moments_ \u{fffc} "),
+            "@gta6.moments_"
+        );
+        assert_eq!(super::label_handle("@nightclips"), "@nightclips");
     }
 }
