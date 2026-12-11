@@ -161,7 +161,7 @@ posted = 120.0    # the post screen goes away once Post is tapped
 code = 30.0       # TikTok mails a code and asks for it, or takes the code it was given
 video = 10.0      # a video opens from the profile, the next one shows after a swipe
 insights = 6.0    # a video's analysis draws its numbers (nothing in its XML to wait for)
-reveal = 3.0      # a screen reader on, for the analysis to declare its words
+reveal = 5.0      # a screen reader on, for the analysis to declare its words (twice that on a retry)
 
 [pauses]  # milliseconds between two steps, picked at random: a person isn't a metronome
 min = 500

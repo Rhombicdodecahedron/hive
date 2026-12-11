@@ -146,7 +146,7 @@ pub struct Timeouts {
 }
 
 fn reveal_wait() -> f64 {
-    3.0
+    5.0
 }
 
 fn insights_wait() -> f64 {

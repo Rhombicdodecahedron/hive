@@ -781,7 +781,21 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         self.tap(&more)?;
         thread::sleep(App::secs(t.insights));
         let mut reader = Reader::default();
-        if self.reveal()? {
+        // a screen reader just started needs longer before the page declares its words
+        let mut revealed = false;
+        for wait in [t.reveal, t.reveal * 2.0] {
+            if !self.reveal(wait)? {
+                break;
+            }
+            if screen::nodes(&self.ui.source()?)
+                .iter()
+                .any(|n| !n.text.trim().is_empty())
+            {
+                revealed = true;
+                break;
+            }
+        }
+        if revealed {
             self.read_tab(&mut reader)?;
             for tab in &o.insights_tabs {
                 let nodes = screen::nodes(&self.ui.source()?);
@@ -842,7 +856,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     /// the first one installed is turned on for a moment, then everything is put back as it
     /// was, and what it left on top (its tutorial, a permission it asks for) goes away. False
     /// when the phone has none.
-    fn reveal(&mut self) -> Result<bool> {
+    fn reveal(&mut self, wait: f64) -> Result<bool> {
         let o = self.app.own_posts.clone();
         let installed = self.dev.shell("pm list packages")?;
         let has = |svc: &&String| {
@@ -877,7 +891,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         let on = self.dev.shell(&format!(
             "settings put secure enabled_accessibility_services {list}; settings put secure accessibility_enabled 1"
         ));
-        thread::sleep(App::secs(self.app.timeouts.reveal));
+        thread::sleep(App::secs(wait));
         // put back as it was, whatever happened above
         let services = if before.is_empty() {
             "settings delete secure enabled_accessibility_services".to_owned()
@@ -893,7 +907,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             "{services}; settings put secure accessibility_enabled {enabled}; am force-stop {pkg}"
         ))?;
         on?;
-        thread::sleep(Duration::from_millis(800));
+        thread::sleep(Duration::from_millis(1500));
         for _ in 0..2 {
             let front = self.dev.shell("dumpsys window | grep mCurrentFocus")?;
             if !(front.contains("permissioncontroller") || front.contains(&pkg)) {
