@@ -455,7 +455,21 @@ impl Hive {
 
     /// Install the UI server on the phone. True when it was missing.
     pub fn setup(&self, serial: &Serial) -> Result<bool, Error> {
-        ensure_installed(&self.device(serial), &self.home.apks_dir())
+        let dev = self.device(serial);
+        if ensure_installed(&dev, &self.home.apks_dir())? {
+            return Ok(true);
+        }
+        // there, but does it start? One that doesn't is installed again
+        let _lock = PhoneLock::take(&self.home, serial).ok_or_else(|| Error::PhoneBlocked {
+            serial: serial.clone(),
+            why: "busy posting".into(),
+        })?;
+        if Session::start(dev.clone()).is_ok() {
+            return Ok(false);
+        }
+        hive_uia2::reinstall(&dev, &self.home.apks_dir())?;
+        Session::start(dev)?;
+        Ok(true)
     }
 
     /// The screen's elements as XML (to fix a selector).

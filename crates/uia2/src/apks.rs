@@ -108,6 +108,14 @@ fn installed(dev: &AdbDevice) -> Result<bool> {
 /// Make sure the UiAutomator2 server is on the phone: kept when already there (Appium may have
 /// put it there), else installed from an Appium install on this computer or from GitHub.
 /// Returns true when it had to install it.
+/// Install the server again, even when it is there: what a server that won't start needs.
+pub fn reinstall(dev: &AdbDevice, cache: &Path) -> Result<()> {
+    let _ = dev.shell(&format!(
+        "pm uninstall {TEST_PACKAGE}; pm uninstall {SERVER_PACKAGE}"
+    ));
+    ensure_installed(dev, cache).map(drop)
+}
+
 pub fn ensure_installed(dev: &AdbDevice, cache: &Path) -> Result<bool> {
     if installed(dev)? {
         return Ok(false);

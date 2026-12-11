@@ -51,9 +51,17 @@ impl Session {
             }
             if let Some(child) = session.instrumentation.as_mut() {
                 if let Ok(Some(_)) = child.try_wait() {
-                    return Err(Error::Ui(
-                        "the UiAutomator2 server stopped at once on the phone: run `hive setup` again".into(),
-                    ));
+                    let mut said = String::new();
+                    if let Some(out) = child.stdout.as_mut() {
+                        use std::io::Read;
+                        let _ = out.read_to_string(&mut said);
+                    }
+                    return Err(Error::Ui(format!(
+                        "the UiAutomator2 server stopped at once on the phone{}: run `hive setup` to install it again, and close any other tool driving the phone (Appium, another hive)",
+                        why_stopped(&said)
+                            .map(|w| format!(" ({w})"))
+                            .unwrap_or_default()
+                    )));
                 }
             }
             if Instant::now() >= deadline {
@@ -277,5 +285,41 @@ impl Drop for Session {
             "am force-stop {TEST_PACKAGE}; am force-stop {SERVER_PACKAGE}"
         ));
         self.dev.unforward(self.local_port);
+    }
+}
+
+/// The reason Android gave when the server's instrumentation ended at once, from what
+/// `am instrument` printed: its short message, else the first exception line.
+fn why_stopped(said: &str) -> Option<String> {
+    let line = said
+        .lines()
+        .map(str::trim)
+        .find_map(|l| l.strip_prefix("INSTRUMENTATION_RESULT: shortMsg="))
+        .or_else(|| {
+            said.lines()
+                .map(str::trim)
+                .find(|l| l.contains("Exception") || l.contains("Error:"))
+        })?;
+    let line: String = line.chars().take(200).collect();
+    (!line.is_empty()).then_some(line)
+}
+
+#[cfg(test)]
+mod why_tests {
+    use super::why_stopped;
+
+    #[test]
+    fn the_reason_android_gave_is_kept() {
+        let out = "INSTRUMENTATION_RESULT: shortMsg=java.lang.IllegalStateException: UiAutomation not connected\nINSTRUMENTATION_CODE: 0";
+        assert_eq!(
+            why_stopped(out).as_deref(),
+            Some("java.lang.IllegalStateException: UiAutomation not connected")
+        );
+        assert_eq!(
+            why_stopped("INSTRUMENTATION_STATUS: Error: Unable to find instrumentation info")
+                .as_deref(),
+            Some("INSTRUMENTATION_STATUS: Error: Unable to find instrumentation info")
+        );
+        assert_eq!(why_stopped(""), None);
     }
 }

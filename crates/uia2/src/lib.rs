@@ -8,5 +8,5 @@
 mod apks;
 mod server;
 
-pub use apks::{SERVER_PACKAGE, TEST_PACKAGE, ensure_installed, find_apks};
+pub use apks::{SERVER_PACKAGE, TEST_PACKAGE, ensure_installed, find_apks, reinstall};
 pub use server::Session;

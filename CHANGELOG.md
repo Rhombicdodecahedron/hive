@@ -3,6 +3,12 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.9.2 (2026-12-11)
+
+- When the phone's UI server stops at once, the error says why Android stopped it.
+- `hive setup` installs the UI server again when it is there but won't start (it only
+  installed a missing one before, so its own advice did nothing).
+
 ## 0.9.1 (2026-12-11)
 
 - `hive screen --watch NAME` keeps every new screen while you use the phone, until Ctrl+C:
