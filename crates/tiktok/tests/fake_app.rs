@@ -284,6 +284,15 @@ impl Ui for FakeTikTok {
             "name_btn" => "Alex ▾".into(),
             "next_picker" => format!("Next ({})", self.picked.len()),
             "pill" => "Add sound".into(),
+            // the grid writes big counts short
+            c if c.starts_with("tile:") => {
+                let v = self.videos[c[5..].parse::<usize>().unwrap()].1;
+                if v >= 10_000 {
+                    format!("{}K", v / 1000)
+                } else {
+                    v.to_string()
+                }
+            }
             "vis_row" => format!("{} can view this post", self.visibility),
             c if c.starts_with("circle:") => {
                 let i: usize = c[7..].parse().unwrap();
@@ -483,7 +492,12 @@ impl Ui for FakeTikTok {
 <X.08le text="{caption}" content-desc="" resource-id="com.zhiliaoapp.musically:id/desc" bounds="[36,1815][840,1923]"/>
 {bar}
 </hierarchy>"#,
-            bar = if self.playing == 1 {
+            bar = if self.playing == 2 {
+                // TikTok since 2026-12: no count beside the icon any more
+                r#"<android.widget.ImageView text="" content-desc="Play" resource-id="com.zhiliaoapp.musically:id/view_entrance_play_vv_icon" bounds="[48,2152][108,2212]"/>
+<android.widget.TextView text="See who viewed your posts" content-desc="" resource-id="com.zhiliaoapp.musically:id/view_entrance_text" bounds="[126,2128][620,2236]"/>
+<android.widget.TextView text="More insights" content-desc="" resource-id="com.zhiliaoapp.musically:id/tv_insights_more_data" bounds="[710,2152][1044,2212]"/>"#.to_owned()
+            } else if self.playing == 1 {
                 // a video a few hours old: "4 views" and "Privacy settings"
                 format!(
                     r#"<android.widget.ImageView text="" content-desc="Play" resource-id="com.zhiliaoapp.musically:id/view_entrance_play_vv_icon" bounds="[48,2152][108,2212]"/>
@@ -903,7 +917,7 @@ fn reads_the_accounts_own_videos_newest_first() {
         (
             "La mini-map de GTA 6 est en 3D 🗺️ Tu peux aussi repasser en",
             true,
-            684,
+            Some(684),
             34
         )
     );
@@ -913,6 +927,12 @@ fn reads_the_accounts_own_videos_newest_first() {
         ("Les avions #gta6", false)
     );
     assert_eq!(posts[2].caption, "Un trailer & plus");
+    assert_eq!(
+        posts[2].views,
+        Some(12_000),
+        "no count under the video: the grid's"
+    );
+    assert_eq!(posts[1].views, Some(1494));
     assert_eq!(ui.screen, Screen::Home, "back on the profile");
 
     let two = TikTok::new(&mut ui, &dev, &app, &mut say)

@@ -3,6 +3,13 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.10.1 (2026-12-11)
+
+- Reading an account's videos found none since TikTok stopped writing the views beside the
+  icon under one's own video ("See who viewed your posts" now): the views come from the
+  profile's grid, else from the video's analysis, and stay unknown (`null`) rather than
+  wrong when neither says them.
+
 ## 0.10.0 (2026-12-11)
 
 - Reading an account's videos can open each one's "Video analysis" too (`hive read

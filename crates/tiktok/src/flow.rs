@@ -60,7 +60,9 @@ pub struct OwnPost {
     /// The caption as shown; `cut` when TikTok cut it ("…more"): then it is its start only.
     pub caption: String,
     pub cut: bool,
-    pub views: u64,
+    /// None when the bar under the video no longer says them (TikTok 2026-12: "See who viewed
+    /// your posts") and the profile's grid didn't show this one.
+    pub views: Option<u64>,
     pub likes: u64,
     pub comments: u64,
     pub shares: u64,
@@ -92,7 +94,11 @@ fn count_in_desc(nodes: &[Node], prefix: &str) -> Option<u64> {
 
 /// One's own video in the player, read off the screen's XML.
 fn read_player(nodes: &[Node], o: &OwnPosts) -> Option<OwnPost> {
-    let views = count_right_of(nodes, &o.views_icon)?;
+    // the bar under one's own video: its icon is there even when no count follows it
+    if !nodes.iter().any(|n| n.desc == o.views_icon) {
+        return None;
+    }
+    let views = count_right_of(nodes, &o.views_icon);
     let raw = nodes
         .iter()
         .find(|n| n.id.ends_with(&o.caption_id))
@@ -694,7 +700,13 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             let r = self.ui.rect(&e)?;
             tiles.push((e, r));
         }
-        let Some((first, _)) = in_order(tiles).into_iter().next() else {
+        let tiles = in_order(tiles);
+        // the grid says each video's views: the player's bar may not any more
+        let mut grid = Vec::with_capacity(tiles.len());
+        for (e, _) in &tiles {
+            grid.push(screen::count(&self.ui.text(e)?));
+        }
+        let Some((first, _)) = tiles.into_iter().next() else {
             (self.say)(&format!("@{handle} has no posted video"));
             return Ok(vec![]);
         };
@@ -723,12 +735,13 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 thread::sleep(POLL);
             };
             let Some(mut p) = next else { break };
+            last = Some(p.clone());
+            p.views = p.views.or(grid.get(posts.len()).copied().flatten());
             (self.say)(&format!(
                 "{} views: {}",
-                p.views,
+                p.views.map_or("?".into(), |v| v.to_string()),
                 p.caption.chars().take(40).collect::<String>()
             ));
-            last = Some(p.clone());
             if posts.len() < insights {
                 p.captures = self.analysis()?;
             }

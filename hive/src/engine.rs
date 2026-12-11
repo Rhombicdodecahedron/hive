@@ -446,8 +446,15 @@ impl Hive {
             say(&format!("reading {shot} analyses"));
         }
         let mut out = Vec::with_capacity(posts.len());
-        for p in posts {
+        for mut p in posts {
             let insights = read(&p, say);
+            // the bar under a video may not say its views: its analysis does
+            if p.views.is_none() {
+                p.views = insights
+                    .as_ref()
+                    .and_then(|i| i["views"].as_f64())
+                    .map(|v| v.round() as u64);
+            }
             out.push(ReadPost { post: p, insights });
         }
         if shot > 0 && out.iter().all(|p| p.insights.is_none()) {
