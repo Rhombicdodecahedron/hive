@@ -93,6 +93,12 @@ const STORY_FRAMES: usize = 24;
 const STORY_BAR: f64 = 5.5;
 /// The second look costs one LLM call a moment: at most this many are looked at.
 const JUDGED: usize = 16;
+/// The thread check reads this much of what is said before a clip, and after it: enough to find
+/// what a line refers to, and to take it in.
+const THREAD_BEFORE: f64 = 120.0;
+const THREAD_AFTER: f64 = 30.0;
+/// A cut fixed this many times and still loose is left out.
+const THREAD_ROUNDS: usize = 2;
 
 /// Whether a moment is worth making, and why not.
 #[derive(Debug, Clone, Serialize)]
@@ -656,6 +662,11 @@ impl Studio {
                     Err(why) => say(&format!("kept the first cut of \"{}\": {why}", better.hook)),
                 }
             }
+            let Some(better) =
+                self.follow_thread(llm.as_ref(), better, notes, duration, opts, say)?
+            else {
+                continue;
+            };
             say(&format!(
                 "kept \"{}\" ({:.1}/10, {:.0} s)",
                 better.hook,
@@ -668,6 +679,78 @@ impl Studio {
             kept.sort_by(|a, b| b.score.total_cmp(&a.score));
         }
         Ok(kept)
+    }
+
+    /// The last look at a cut: its words read as its viewer hears them, part after part. A line
+    /// about something the clip doesn't show (\"what I just saw\"), a reaction to a part that was
+    /// cut, a question left open: the LLM recuts it from what is said around it, or it is left
+    /// out. None: left out.
+    fn follow_thread(
+        &self,
+        llm: &dyn Llm,
+        mut m: Moment,
+        notes: &Notes,
+        duration: f64,
+        opts: &Options,
+        say: &dyn Fn(&str),
+    ) -> Result<Option<Moment>> {
+        for round in 0..=THREAD_ROUNDS {
+            let heard: Vec<String> = m
+                .segments
+                .iter()
+                .map(|s| notes.between(s.start, s.end))
+                .collect();
+            let span = m.span();
+            let text = prompt::thread_user(
+                &m,
+                &heard,
+                &notes.between((span.start - THREAD_BEFORE).max(0.0), span.start - 0.01),
+                &notes.between(span.end + 0.01, span.end + THREAD_AFTER),
+                opts.min,
+                opts.max,
+            );
+            let answer = llm.ask(prompt::THREAD_SYSTEM, &[Part::Text(text)])?;
+            let Some(thread) = moment::parse_thread(&answer) else {
+                return Ok(Some(m));
+            };
+            if thread.ok {
+                if !thread.story.is_empty() {
+                    m.why = thread.story;
+                }
+                return Ok(Some(m));
+            }
+            let loose = thread.loose.join("; ");
+            if thread.drop || thread.segments.is_empty() || round == THREAD_ROUNDS {
+                say(&format!(
+                    "left out \"{}\": hard to follow ({})",
+                    m.hook,
+                    if loose.is_empty() {
+                        &thread.story
+                    } else {
+                        &loose
+                    }
+                ));
+                return Ok(None);
+            }
+            let recut = Moment {
+                segments: thread.segments,
+                ..m.clone()
+            };
+            match recut.validated(duration, opts.min, opts.max) {
+                Ok(r) => {
+                    say(&format!("recut \"{}\" to tie its thread: {loose}", r.hook));
+                    m = r;
+                }
+                Err(why) => {
+                    say(&format!(
+                        "left out \"{}\": hard to follow ({loose}), and the fix {why}",
+                        m.hook
+                    ));
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(m))
     }
 
     /// Where the cameras on the players are (a stream's webcam, two creators' face cams), as

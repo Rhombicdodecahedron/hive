@@ -3,6 +3,16 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.12.0 (2026-12-12)
+
+- `hive clips` makes clips people can follow: each one tells a small story with a thread, its
+  start says what is going on, and no line talks about something the clip doesn't show
+  ("c'est incroyable ce que je viens de voir" without what was seen). After the second look, a
+  last look reads each cut as its viewer hears it, part after part, with the two minutes said
+  before it: a line about something missing, a reaction to a part that was cut or a question
+  left open gets the cut recut (from earlier, a part taken back, a later end), checked again,
+  and left out when it still doesn't hold. One more LLM call per kept clip.
+
 ## 0.11.5 (2026-12-11)
 
 - A video's analysis is read box by box, no pictures: TikTok draws that screen and declares its

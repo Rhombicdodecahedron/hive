@@ -161,10 +161,17 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
                 "effects": [{"kind": "zoom", "at": "00:06.0"}, {"kind": "face", "at": "00:08.0", "until": "00:11.0"}, {"kind": "face", "at": "01:30.0"}],
                 "scores": {"hook": 8, "story": 8, "emotion": 7, "alone": 7}, "why": "setup, boum, reaction"}"#,
         ),
+        // read as heard, a line talks about what came just before: the cut starts earlier
+        chat(
+            r#"{"ok": false, "loose": ["\"t'as vu ça\": what he saw is before the clip"],
+                "segments": [["00:00.5", "00:20.0"]], "drop": false, "story": "missing its start"}"#,
+        ),
+        chat(r#"{"ok": true, "loose": [], "segments": [], "story": "he sees it, it blows up, he laughs"}"#),
         chat(r#"{"keep": false, "why": "no payoff inside"}"#),
         chat(
             r#"{"keep": true, "scores": {"hook": 6, "story": 6, "emotion": 6, "alone": 6}, "why": "fine"}"#,
         ),
+        chat(r#"{"ok": true, "loose": [], "segments": [], "story": "it holds"}"#),
     ]);
     let llm: Box<dyn Llm> = Box::new(OpenAi::new(
         &format!("{base}/v1"),
@@ -194,10 +201,13 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
         "the best of the second look first, with its hook"
     );
     assert!(
-        (made[0].seconds - 19.0).abs() < 1.5,
-        "cut again from its setup to its reaction, about 19 s: {}",
+        (made[0].seconds - 19.5).abs() < 1.5,
+        "cut again from its setup to its reaction, then from a little earlier to tie its \
+         thread, about 19.5 s: {}",
         made[0].seconds
     );
+    assert_eq!(made[0].moment.segments[0].start, 0.5);
+    assert_eq!(made[0].moment.why, "he sees it, it blows up, he laughs");
     assert_eq!(made[1].moment.hook, "Le troisième");
     let kinds: Vec<&str> = made[0]
         .moment
@@ -242,9 +252,24 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
     let seen = seen.lock().unwrap();
     assert_eq!(
         seen.len(),
-        5,
-        "a first look, one pick, then one look per bright moment (the dark one never asked)"
+        8,
+        "a first look, one pick, then one look per bright moment (the dark one never asked), \
+         and a thread check per kept one, again after a recut"
     );
+    let thread_system = seen[3]["body"]["messages"][0]["content"].as_str().unwrap();
+    assert!(thread_system.contains("loose threads"), "{thread_system}");
+    let heard = seen[3]["body"]["messages"][1]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        heard.contains("Part 1 (00:01.0 to 00:20.0)")
+            && heard.contains("Said in the stream before the clip"),
+        "{heard}"
+    );
+    let again = seen[4]["body"]["messages"][1]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(again.contains("Part 1 (00:00.5 to 00:20.0)"), "{again}");
     assert_eq!(seen[0]["url"], "/v1/chat/completions");
     let pick = seen[1]["body"]["messages"][1]["content"][0]["text"]
         .as_str()

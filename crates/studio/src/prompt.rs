@@ -26,6 +26,14 @@ What doesn't work: long explanations or opinions, tutorials, menus, maps, invent
 loading screens, night scenes where little can be seen, and anything that needs the rest of \
 the video to make sense.
 
+A clip is a small story with a thread: in its first seconds the viewer learns what is going \
+on (where they are, what they try, what they fear or bet on), then sees it play out and how \
+it ends. Every line said in it must make sense to someone who sees only the clip: when \
+someone talks about something (\"what I just saw\", \"like earlier\", \"him\", \"that \
+thing\", \"again\", a plan or a name never introduced), the clip shows it first, or the \
+moment is left out. A reaction alone, to something that happened before the clip, is not a \
+clip.
+
 Shape of a clip:
 - 20 to 50 seconds in total (the clip's length is the sum of its parts), as long as the \
 story needs: never cut the payoff or the reaction short to make it shorter.
@@ -70,7 +78,9 @@ the peak land, nor the reaction after it.
 What makes a stream clip, best first: a jump scare or a scream; a fit of laughter between the \
 players; a fail or a clutch they react to out loud; the streamer reading, answering or teasing \
 the chat, or the chat calling something before it happens; a squabble or trash talk between \
-players; a strange or absurd thing happening in the game. Lines marked [chat] are where the \
+players; a strange or absurd thing happening in the game. What they react to is always inside the \
+clip, before the reaction: \"c'est incroyable ce que je viens de voir\" without what they \
+saw is a loose thread that loses the viewer. Lines marked [chat] are where the \
 viewers reacted live (a burst of messages, laughs like \"mdr\", \"kekw\", shock like \"wtf\"): \
 prefer those moments when what is said backs them up.
 
@@ -114,6 +124,11 @@ with no setup needed to feel it: a jump scare, a scream, a crash, a fall, a fail
 then opens on 1.5 seconds of it before going back to the setup, so the first second makes \
 people stay to see how it came. Never for a punchline, a twist or a reveal the setup must \
 lead to: shown first, it spoils it. Give the payoff's exact second in beats.
+
+Every line said in the clip must make sense to someone who sees only the clip. When a line \
+refers to something not shown before it (\"what I just saw\", \"like earlier\", \"him\", \
+\"that\", a plan or a name never introduced), start earlier so the clip takes it in, or drop \
+it. Don't cut, between two parts, the thing a later line talks about.
 
 Score each from 0 to 10, honestly (most moments are 4 to 7): hook (do the first 2 seconds make \
 you stay), story (setup, payoff and reaction all inside, in order), emotion (laugh, shock, \
@@ -174,6 +189,76 @@ pub fn story_user(
         crate::words::clock(from),
         crate::words::clock(to),
         transcript
+    )
+}
+
+/// The last look at a cut, from its words alone: read as its viewer hears it, does it hold
+/// together, and where to cut it so it does.
+pub const THREAD_SYSTEM: &str = "\
+You are the editor of a TikTok page. You read a short clip cut from a long live stream as \
+its viewer hears it: only its parts, in order, nothing before and nothing after. The viewer \
+never saw the stream. Lines marked [chat] are what the stream's chat wrote (not heard), [loud] \
+a burst of sound (a scream, a laugh, a crash).
+
+Find its loose threads: a line about something the clip doesn't show or say (\"what I just \
+saw\", \"like earlier\", \"him\", \"that\", \"again\", a plan, a place or a name never \
+introduced), a question left without its answer, a payoff whose setup was cut, a reaction to \
+something that happened in a part that was cut, a join between two parts that jumps without \
+the viewer knowing why. Then ask: in its first seconds, does the viewer learn what is going on \
+(what they try, what they fear or bet on)? Does it end on how it turned out?
+
+When a thread is loose, fix the cut with what is said around it (given with its times): start \
+earlier to take in what a line refers to, take back what a join cut, end later to show the \
+answer. Keep it within the length asked and up to 4 parts, in order. When it can't be fixed in \
+that length, drop it: a clip people can't follow is scrolled past. A clip whose threads all \
+hold is ok as it is; don't recut it for taste.
+
+Answer with JSON only:
+{\"ok\": true|false, \"loose\": [\"the line, and what it lacks\"], \
+\"segments\": [[\"mm:ss.s\", \"mm:ss.s\"]], \"drop\": true|false, \
+\"story\": \"one sentence: the story as the viewer follows it, or why it can't be followed\"}
+segments: the fixed cut, only when not ok and fixable; empty otherwise. Times are those of the \
+stream, as in the lines.";
+
+/// The clip as its viewer hears it, part by part, with what is said around it.
+pub fn thread_user(
+    m: &Moment,
+    heard: &[String],
+    before: &str,
+    after: &str,
+    min: f64,
+    max: f64,
+) -> String {
+    let mut parts = String::new();
+    for (i, (s, text)) in m.segments.iter().zip(heard).enumerate() {
+        parts.push_str(&format!(
+            "Part {} ({} to {}):\n{}\n",
+            i + 1,
+            crate::words::clock(s.start),
+            crate::words::clock(s.end),
+            if text.trim().is_empty() {
+                "(nothing said)\n"
+            } else {
+                text
+            }
+        ));
+    }
+    let or_nothing = |t: &str| {
+        if t.trim().is_empty() {
+            "(nothing)\n".to_owned()
+        } else {
+            t.to_owned()
+        }
+    };
+    format!(
+        "The clip's hook: \"{}\". It lasts {:.0} s; it may last {min:.0} to {max:.0} s.\n\n\
+         The clip, as heard:\n{parts}\n\
+         Said in the stream before the clip:\n{}\n\
+         Said just after it:\n{}",
+        m.hook,
+        m.length(),
+        or_nothing(before),
+        or_nothing(after),
     )
 }
 

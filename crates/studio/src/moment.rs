@@ -242,6 +242,53 @@ pub fn parse_story(answer: &str) -> Option<Story> {
     })
 }
 
+/// What the last look, from the clip's words, found about its thread.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thread {
+    pub ok: bool,
+    /// The lines that refer to something the clip lacks.
+    pub loose: Vec<String>,
+    /// The cut that ties them; empty: none given.
+    pub segments: Vec<Segment>,
+    pub drop: bool,
+    pub story: String,
+}
+
+/// The answer of the thread check. Unreadable: None, and the clip stays as the second look cut
+/// it.
+pub fn parse_thread(answer: &str) -> Option<Thread> {
+    let v = extract_json(answer)?;
+    let loose: Vec<String> = v
+        .get("loose")
+        .and_then(Value::as_array)
+        .map(|l| {
+            l.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(Thread {
+        ok: v
+            .get("ok")
+            .and_then(Value::as_bool)
+            .unwrap_or(loose.is_empty()),
+        segments: match v.get("segments") {
+            Some(Value::Array(parts)) => parts.iter().filter_map(segment).collect(),
+            _ => vec![],
+        },
+        drop: v.get("drop").and_then(Value::as_bool).unwrap_or(false),
+        story: v
+            .get("story")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned(),
+        loose,
+    })
+}
+
 /// Tags that say nothing about a clip: TikTok sorts videos with hashtags, these sort nothing.
 const EMPTY_TAGS: &[&str] = &[
     "fyp",
@@ -440,6 +487,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_thread_check_says_what_is_loose_and_how_to_tie_it() {
+        let t = super::parse_thread(
+            r#"{"ok": false, "loose": ["\"ce que je viens de voir\": not in the clip", " "],
+                "segments": [["12:01.0", "12:40.0"]], "drop": false, "story": "it starts too late"}"#,
+        )
+        .unwrap();
+        assert!(!t.ok && !t.drop);
+        assert_eq!(t.loose.len(), 1, "blank lines aren't threads");
+        assert_eq!((t.segments[0].start, t.segments[0].end), (721.0, 760.0));
+        let fine = super::parse_thread(r#"{"loose": [], "story": "it holds"}"#).unwrap();
+        assert!(fine.ok, "nothing loose: ok even unsaid");
+        assert!(super::parse_thread("no idea").is_none());
+    }
 
     #[test]
     fn reads_a_fenced_answer_with_clock_times() {
