@@ -103,6 +103,9 @@ next = 'new UiSelector().textStartsWith("Next (")'
 [editor]
 # The sound at the top; a tap opens the sounds sheet.
 sound_pill = 'new UiSelector().resourceIdMatches(".*:id/tv_top_text")'
+# The ✕ right of the sound TikTok added by itself (some accounts get a sound on every video):
+# a tap takes it off, the pill says "Add sound" again.
+sound_remove = 'new UiSelector().description("Close")'
 next = 'new UiSelector().text("Next")'
 # The sounds sheet's tabs; its search is the unlabelled icon right of the last one.
 sound_tab = 'new UiSelector().text("Recent")'

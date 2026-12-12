@@ -75,6 +75,11 @@ struct FakeTikTok {
     /// Whether "Edit profile" shows the account's own handle.
     edit_profile: bool,
     switches: usize,
+    /// How many more times the switcher opens without listing the accounts (a pop-up over it).
+    sheet_empty: usize,
+    /// The sound TikTok puts on the video by itself, until its ✕ is tapped.
+    auto_sound: Option<String>,
+    sheet_hidden: bool,
     /// "Welcome back" to an account signed in before, after "Add account".
     remembered: bool,
     email: String,
@@ -118,6 +123,9 @@ impl FakeTikTok {
             placeholder_after_switch: 0,
             edit_profile: false,
             switches: 0,
+            sheet_empty: 0,
+            auto_sound: None,
+            sheet_hidden: false,
             remembered: false,
             email: String::new(),
             mailed: ("482913".into(), "newstreamer".into()),
@@ -250,6 +258,7 @@ impl Ui for FakeTikTok {
             EmailTab if s.contains("text(\"Continue\")") => ids(&["continue"]),
             Code if s.contains("text(\"Verify email\")") => ids(&["verify"]),
             Code if s.contains("android.widget.EditText") => ids(&["code_field"]),
+            Switcher if s.contains("descriptionMatches") && self.sheet_hidden => vec![],
             Switcher if s.contains("descriptionMatches") => self
                 .accounts
                 .iter()
@@ -263,6 +272,14 @@ impl Ui for FakeTikTok {
             Picker if s.contains("GridView") => ids(&["grid"]),
             Picker if s.contains("Next (") && !self.picked.is_empty() => ids(&["next_picker"]),
             Editor if s.contains("tv_top_text") => ids(&["pill"]),
+            Editor if s.contains("description(\"Close\")") => {
+                // the editor's own close, top left, and the sound's ✕ beside the pill
+                let mut found = ids(&["editor_close"]);
+                if self.auto_sound.is_some() {
+                    found.extend(ids(&["sound_x"]));
+                }
+                found
+            }
             Editor if s.contains("text(\"Next\")") => ids(&["editor_next"]),
             Posting if s.contains("text(\"Post\")") => ids(&["post"]),
             Posting if s.contains("Add a catchy title") => ids(&["title"]),
@@ -292,7 +309,10 @@ impl Ui for FakeTikTok {
             "name_val" => "Alex".into(),
             "name_btn" => "Alex ▾".into(),
             "next_picker" => format!("Next ({})", self.picked.len()),
-            "pill" => "Add sound".into(),
+            "pill" => self
+                .auto_sound
+                .clone()
+                .unwrap_or_else(|| "Add sound".into()),
             // the grid writes big counts short
             c if c.starts_with("tile:") => {
                 let v = self.videos[c[5..].parse::<usize>().unwrap()].1;
@@ -353,6 +373,18 @@ impl Ui for FakeTikTok {
                 width: 400,
                 height: 40,
             },
+            "pill" => Rect {
+                x: 337,
+                y: 192,
+                width: 384,
+                height: 132,
+            },
+            "sound_x" => Rect {
+                x: 727,
+                y: 192,
+                width: 111,
+                height: 132,
+            },
             c if c.starts_with("cell:") => Self::cell(c[5..].parse().unwrap()),
             // the grid, newest first, under the profile's header
             c if c.starts_with("tile:") => Self::cell(c[5..].parse::<usize>().unwrap() + 3),
@@ -369,7 +401,13 @@ impl Ui for FakeTikTok {
     fn click(&mut self, el: &ElementId) -> Result<()> {
         use Screen::*;
         match el.0.as_str() {
-            "name_btn" => self.screen = Switcher,
+            "sound_x" => self.auto_sound = None,
+            "editor_close" => panic!("the editor's own close leaves the post"),
+            "name_btn" => {
+                self.screen = Switcher;
+                self.sheet_hidden = self.sheet_empty > 0;
+                self.sheet_empty = self.sheet_empty.saturating_sub(1);
+            }
             "more_insights" => {
                 self.screen = Analysis;
                 self.tab = 0;
@@ -708,6 +746,19 @@ fn an_account_the_phone_lacks_is_never_posted_on() {
 }
 
 #[test]
+fn an_account_hidden_once_in_the_switcher_is_looked_for_again() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("animedailyclips", &["animedailyclips", "pixelheist"]);
+    ui.sheet_empty = 1;
+    let dev = device();
+    let mut say = |_: &str| {};
+    TikTok::new(&mut ui, &dev, &app, &mut say)
+        .switch_to(&Handle::new("pixelheist").unwrap())
+        .unwrap();
+    assert_eq!((ui.current.as_str(), ui.switches), ("pixelheist", 1));
+}
+
+#[test]
 fn a_draft_stops_before_post() {
     let app = quick_app();
     let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
@@ -726,6 +777,30 @@ fn a_draft_stops_before_post() {
     assert!(!report.posted && !ui.posted);
     assert_eq!(ui.picked, [0]);
     assert_eq!(ui.screen, Screen::Posting);
+}
+
+#[test]
+fn a_sound_tiktok_adds_by_itself_is_taken_off() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.auto_sound = Some("Musica de Terror (Acoustic)".into());
+    let dev = device();
+    let mut say = |_: &str| {};
+    let p = post(
+        "pixelheist",
+        Media::Video {
+            file: "a.mp4".into(),
+        },
+    );
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&p)
+        .unwrap();
+    assert!(report.posted && ui.posted, "{report:?}");
+    assert_eq!(ui.auto_sound, None);
+    assert!(
+        report.notes.iter().any(|n| n.contains("taken off")),
+        "{report:?}"
+    );
 }
 
 #[test]

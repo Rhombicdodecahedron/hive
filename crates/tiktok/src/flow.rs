@@ -512,21 +512,36 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         } else {
             (self.say)(&format!("TikTok is on {text}: switching to @{handle}"));
         }
-        let switcher = self.name_above(&label)?;
+        // a second look before saying the account isn't there: another app or a pop-up over
+        // TikTok, or a sheet still sliding in, hides an account that is
         let mut choice = None;
-        if let Some(s) = &switcher {
-            self.tap(s)?;
-            if self
-                .find1(&self.app.profile.switch_sheet.clone(), t.field)?
-                .is_some()
-            {
-                choice = self.find(&[self.app.account_choice(handle)], t.field)?;
+        for look in 0..2 {
+            let label = if look == 0 {
+                label.clone()
+            } else {
+                match self.profile_top(false)? {
+                    Some((l, _)) => l,
+                    None => break,
+                }
+            };
+            let switcher = self.name_above(&label)?;
+            if let Some(s) = &switcher {
+                self.tap(s)?;
+                if self
+                    .find1(&self.app.profile.switch_sheet.clone(), t.field)?
+                    .is_some()
+                {
+                    choice = self.find(&[self.app.account_choice(handle)], t.field)?;
+                }
             }
-        }
-        let Some(choice) = choice else {
+            if choice.is_some() {
+                break;
+            }
             if switcher.is_some() {
                 self.back()?;
             }
+        }
+        let Some(choice) = choice else {
             return Err(Error::NotOnPhone {
                 handle: handle.clone(),
                 serial: self.dev.serial().clone(),
@@ -1269,6 +1284,44 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         }
     }
 
+    /// Take off the sound TikTok put on the video by itself: its ✕, right of the pill on the
+    /// same row (never the editor's own close, which leaves it). True once the pill says "Add
+    /// sound" again.
+    fn drop_sound(&mut self) -> Result<bool> {
+        let t = self.app.timeouts.clone();
+        let Some(pill) = self.find1(&self.app.editor.sound_pill.clone(), t.field)? else {
+            return Ok(false);
+        };
+        let p = self.ui.rect(&pill)?;
+        let middle = p.y + p.height / 2;
+        let mut close = None;
+        for c in self
+            .ui
+            .find_all(&sel(&self.app.editor.sound_remove), None)?
+        {
+            let r = self.ui.rect(&c)?;
+            if r.x >= p.right() - 10 && r.y <= middle && middle <= r.bottom() {
+                close = Some(c);
+                break;
+            }
+        }
+        let Some(close) = close else {
+            return Ok(false);
+        };
+        self.tap(&close)?;
+        let deadline = Instant::now() + App::secs(t.field);
+        loop {
+            let now = self.pill()?;
+            if now.is_empty() || now.eq_ignore_ascii_case("add sound") {
+                return Ok(true);
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            thread::sleep(Duration::from_millis(400));
+        }
+    }
+
     fn right_of(&mut self, anchor: &ElementId) -> Result<Option<ElementId>> {
         let a = self.ui.rect(anchor)?;
         let middle = a.y + a.height / 2;
@@ -1476,9 +1529,19 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 "read the sound",
                 Box::new(|me, r| {
                     let picked = me.pill()?;
-                    if !picked.is_empty() && !picked.eq_ignore_ascii_case("add sound") {
-                        r.notes
-                            .push(format!("TikTok added the sound \"{picked}\" by itself"));
+                    if picked.is_empty() || picked.eq_ignore_ascii_case("add sound") {
+                        return Ok(());
+                    }
+                    // no sound asked: the clip keeps its own, TikTok's pick goes
+                    if me.drop_sound()? {
+                        r.notes.push(format!(
+                            "TikTok added the sound \"{picked}\" by itself: taken off"
+                        ));
+                    } else {
+                        r.problems.push(format!(
+                            "TikTok added the sound \"{picked}\" by itself and it couldn't be \
+                             taken off: tap the ✕ beside it, then Post"
+                        ));
                     }
                     Ok(())
                 }),

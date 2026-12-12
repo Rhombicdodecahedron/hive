@@ -101,6 +101,8 @@ pub struct Picker {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Editor {
     pub sound_pill: String,
+    #[serde(default = "sound_remove")]
+    pub sound_remove: String,
     pub next: String,
     pub sound_tab: String,
     pub icon_button: String,
@@ -109,6 +111,10 @@ pub struct Editor {
     pub results_list: String,
     pub nested_list: String,
     pub use_spot: (f64, f64),
+}
+
+fn sound_remove() -> String {
+    r#"new UiSelector().description("Close")"#.into()
 }
 
 #[derive(Debug, Clone, Deserialize)]

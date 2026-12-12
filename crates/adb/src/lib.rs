@@ -14,7 +14,9 @@ use std::thread;
 use hive_core::{Device, Error, Phone, Result, STATUS_SCRIPT, Serial, parse_devices, parse_status};
 
 pub use command::AdbDevice;
-pub use gallery::{GalleryKind, Pushed, push_to_gallery, remove_from_gallery};
+pub use gallery::{
+    GalleryKind, LEFTOVER_MIN, Pushed, push_to_gallery, remove_from_gallery, sweep_gallery,
+};
 pub use session::{Restore, open_up, rest, rest_here};
 
 /// The adb program.

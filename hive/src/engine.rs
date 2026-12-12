@@ -7,7 +7,8 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use hive_adb::{
-    Adb, AdbDevice, GalleryKind, open_up, push_to_gallery, remove_from_gallery, rest, rest_here,
+    Adb, AdbDevice, GalleryKind, LEFTOVER_MIN, open_up, push_to_gallery, remove_from_gallery, rest,
+    rest_here, sweep_gallery,
 };
 use hive_core::{
     Cancel, Device, Error, Handle, Media, Phone, PhoneMemory, PhoneNotes, Post, PostReport, Serial,
@@ -214,6 +215,12 @@ impl Hive {
                 Err(e) => return Err(e),
             };
             self.remember(|m| m.set_model(&serial, &label));
+            let swept = sweep_gallery(&dev, LEFTOVER_MIN);
+            if swept > 0 {
+                say(&format!(
+                    "deleted {swept} old videos hive had left on the phone"
+                ));
+            }
             match self.post_on(&dev, post, cancel, say) {
                 Ok((report, pushed)) => {
                     if report.posted {

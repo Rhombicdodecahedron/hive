@@ -3,6 +3,17 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.13.0 (2026-12-13)
+
+- A sound TikTok puts on a video by itself (some accounts get one on every video) is taken off
+  with the ✕ beside it when the post asked for none: the clip keeps its own sound. When it
+  can't be taken off, the post stops before Post and says so.
+- Before saying an account isn't on a phone, the account switcher is opened a second time: a
+  pop-up or another app over TikTok hid accounts that were there, and posts waited for nothing.
+- Videos hive pushed to a phone and never deleted (a post left for a person, a post cut short)
+  are deleted a day later, at the next post on that phone. Only hive's own files, in
+  `/sdcard/Movies/hive/` and `/sdcard/Pictures/hive/`.
+
 ## 0.12.1 (2026-12-12)
 
 - `hive clips` makes clips people can follow: each one tells a small story with a thread, its
