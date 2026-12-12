@@ -3,7 +3,7 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
-## 0.12.0 (2026-12-12)
+## 0.12.1 (2026-12-12)
 
 - `hive clips` makes clips people can follow: each one tells a small story with a thread, its
   start says what is going on, and no line talks about something the clip doesn't show
@@ -12,6 +12,8 @@ which release and commit is running.
   before it: a line about something missing, a reaction to a part that was cut or a question
   left open gets the cut recut (from earlier, a part taken back, a later end), checked again,
   and left out when it still doesn't hold. One more LLM call per kept clip.
+- A hook's emoji are left out of the picture (the font has none: they showed as empty boxes);
+  the LLM is asked for hooks without them.
 
 ## 0.11.5 (2026-12-11)
 

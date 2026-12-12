@@ -166,7 +166,9 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
             r#"{"ok": false, "loose": ["\"t'as vu ça\": what he saw is before the clip"],
                 "segments": [["00:00.5", "00:20.0"]], "drop": false, "story": "missing its start"}"#,
         ),
-        chat(r#"{"ok": true, "loose": [], "segments": [], "story": "he sees it, it blows up, he laughs"}"#),
+        chat(
+            r#"{"ok": true, "loose": [], "segments": [], "story": "he sees it, it blows up, he laughs"}"#,
+        ),
         chat(r#"{"keep": false, "why": "no payoff inside"}"#),
         chat(
             r#"{"keep": true, "scores": {"hook": 6, "story": 6, "emotion": 6, "alone": 6}, "why": "fine"}"#,

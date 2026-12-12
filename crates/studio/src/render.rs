@@ -197,9 +197,17 @@ pub fn escape_path(path: &Path) -> String {
         .replace('\'', "\\'")
 }
 
+/// Whether the hook's font can draw it: it has no emoji, which would show as empty boxes.
+fn drawable(c: char) -> bool {
+    !matches!(c as u32,
+        0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0xFE00..=0xFE0F | 0x200D | 0xE0000..=0xE007F)
+}
+
 /// The hook cut into lines that fit, never leaving a number or a French "?" alone on one.
+/// Emoji are left out: the font has none.
 pub fn hook_lines(hook: &str, layout: &Layout) -> Vec<String> {
-    let mut text = hook.trim().to_owned();
+    let kept: String = hook.chars().filter(|c| drawable(*c)).collect();
+    let mut text = kept.split_whitespace().collect::<Vec<_>>().join(" ");
     for (from, to) in [
         (" ?", "\u{a0}?"),
         (" !", "\u{a0}!"),
@@ -623,6 +631,19 @@ mod tests {
             ..Layout::default()
         };
         assert_eq!(flat.band(), 606);
+    }
+
+    #[test]
+    fn emoji_are_left_out_of_the_hook() {
+        let lines = hook_lines(
+            "Une roquette, trois morts 🚀 d'un coup 😂❤️",
+            &Layout::default(),
+        );
+        assert_eq!(lines.join(" "), "Une roquette, trois morts d'un coup");
+        assert_eq!(
+            hook_lines("Il survit… 💀", &Layout::default()),
+            ["Il survit…"]
+        );
     }
 
     #[test]

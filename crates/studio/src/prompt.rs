@@ -43,7 +43,7 @@ first second decides if people stay.
 payoff and the whole reaction to it, until it settles.
 - The hook is the line written on top of the clip: short (under 60 characters), in the \
 video's language, in the words of the audience: \"When you…\", \"X players when…\", \
-\"What happens when…\". No clickbait the clip doesn't deliver.";
+\"What happens when…\". No clickbait the clip doesn't deliver, no emoji.";
 
 /// How the post's description and its hashtags are written. Said after the rules, even an
 /// account's own: TikTok's search reads the description, the words on screen and the words
@@ -148,7 +148,8 @@ Answer with JSON only:
 \"scores\": {\"hook\": 0-10, \"story\": 0-10, \"emotion\": 0-10, \"alone\": 0-10}, \
 \"why\": \"one sentence: the story, or why it is dropped\"}
 Times are those of the video, as in the transcript and on the frames. The hook is the line \
-written on top of the clip, in the video's language, under 60 characters, naming the story.";
+written on top of the clip, in the video's language, under 60 characters, naming the story, \
+with no emoji (the caption may have some).";
 
 /// For a game dark on purpose: darkness is never a reason to drop a moment.
 pub const STORY_DARK_OK: &str = "\
