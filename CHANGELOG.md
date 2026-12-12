@@ -3,7 +3,7 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
-## 0.13.0 (2026-12-13)
+## 0.13.1 (2026-12-13)
 
 - A camera's box (found by the LLM, drawn by a person or given with `--webcam`) is moved onto
   the overlay's own edges before the clip is cut: a box a few pixels off showed a band of the
