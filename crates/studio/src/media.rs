@@ -337,6 +337,34 @@ impl Media {
     }
 
     /// One frame at `t`, 960 px wide, its shape kept: boxes read on it are boxes in the video.
+    /// One region of the frame at `t`, in gray, full size: `w`×`h` bytes, row after row.
+    pub fn gray(&self, video: &Path, t: f64, x: u32, y: u32, w: u32, h: u32) -> Result<Vec<u8>> {
+        let mut cmd = Command::new(&self.ffmpeg);
+        cmd.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{t:.2}"),
+            "-i",
+        ])
+        .arg(video)
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            &format!("crop={w}:{h}:{x}:{y},format=gray"),
+            "-f",
+            "rawvideo",
+            "-",
+        ]);
+        let out = self.run("ffmpeg", &mut cmd)?;
+        if out.stdout.len() != (w * h) as usize {
+            return Err(Error::read(video, "a frame of the wrong size"));
+        }
+        Ok(out.stdout)
+    }
+
     pub fn frame(&self, video: &Path, t: f64, out: &Path) -> Result<()> {
         let mut cmd = Command::new(&self.ffmpeg);
         cmd.args([

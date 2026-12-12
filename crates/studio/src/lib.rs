@@ -18,6 +18,7 @@
 
 pub mod b64;
 pub mod chat;
+pub mod edges;
 mod error;
 pub mod insights;
 pub mod llm;

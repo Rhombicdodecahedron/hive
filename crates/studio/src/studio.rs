@@ -787,6 +787,77 @@ impl Studio {
         Ok(cams)
     }
 
+    /// Each camera box moved onto the overlay's own edges, a few pixels off as found or drawn:
+    /// else a sliver of the game shows beside the face. Read on five frames across the video,
+    /// kept in `<video>.edges.json`. A box with no clear edge stays as it was.
+    pub fn snap_cams(&self, video: &Path, boxes: &[[f64; 4]]) -> Result<Vec<[f64; 4]>> {
+        let kept = video.with_extension("edges.json");
+        let mut known: std::collections::BTreeMap<String, [f64; 4]> = fs::read_to_string(&kept)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let (vw, vh) = self.media.size(video)?;
+        let duration = self.media.duration(video)?;
+        let mut out = Vec::new();
+        let mut changed = false;
+        for b in boxes {
+            let key = format!("{:.4},{:.4},{:.4},{:.4}", b[0], b[1], b[2], b[3]);
+            if let Some(s) = known.get(&key) {
+                out.push(*s);
+                continue;
+            }
+            let (fw, fh) = (f64::from(vw), f64::from(vh));
+            let reach = (fw.min(fh) * 0.025).round().max(4.0);
+            let x0 = (b[0] * fw - reach).max(0.0).floor() as u32;
+            let y0 = (b[1] * fh - reach).max(0.0).floor() as u32;
+            let x1 = ((b[0] + b[2]) * fw + reach + 1.0).min(fw).ceil() as u32;
+            let y1 = ((b[1] + b[3]) * fh + reach + 1.0).min(fh).ceil() as u32;
+            let (w, h) = (x1.saturating_sub(x0), y1.saturating_sub(y0));
+            let mut frames = Vec::new();
+            for f in [0.1, 0.3, 0.5, 0.7, 0.9] {
+                frames.push(self.media.gray(video, duration * f, x0, y0, w, h)?);
+            }
+            let region = crate::edges::Region {
+                width: w as usize,
+                height: h as usize,
+                frames,
+            };
+            let inner = [
+                (b[0] * fw).round() as usize - x0 as usize,
+                (b[1] * fh).round() as usize - y0 as usize,
+                ((b[0] + b[2]) * fw).round() as usize - x0 as usize,
+                ((b[1] + b[3]) * fh).round() as usize - y0 as usize,
+            ];
+            let [l, t, r, bt] = crate::edges::snap(&region, inner, reach as usize);
+            let snapped = [
+                (x0 as f64 + l as f64) / fw,
+                (y0 as f64 + t as f64) / fh,
+                (r - l) as f64 / fw,
+                (bt - t) as f64 / fh,
+            ];
+            known.insert(key, snapped);
+            changed = true;
+            out.push(snapped);
+        }
+        if changed && let Ok(text) = serde_json::to_string(&known) {
+            fs::write(&kept, text).map_err(|e| Error::write(&kept, e))?;
+        }
+        Ok(out)
+    }
+
+    /// The template's cameras snapped to their edges (see [`Self::snap_cams`]).
+    pub fn snap_template(&self, video: &Path, t: &mut crate::template::Template) -> Result<()> {
+        for z in t.zones.iter_mut() {
+            let Some(src) = z.source.filter(|_| z.picture.is_none() && z.name != "game") else {
+                continue;
+            };
+            if let Some(s) = self.snap_cams(video, &[src])?.first() {
+                z.source = Some(*s);
+            }
+        }
+        Ok(())
+    }
+
     /// Where the face is in each camera of the template (cam, guest): the clip keeps it in the
     /// middle of its place and can push in on it. The LLM looks once per camera box, kept in
     /// `<video>.faces.json`; without an LLM, the cameras stay centred on their box.

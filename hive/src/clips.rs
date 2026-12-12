@@ -194,6 +194,7 @@ fn template_of(
         let cams = studio.find_cams(video, say)?;
         t.place_cams(&cams);
     }
+    studio.snap_template(video, &mut t)?;
     studio.find_faces(video, &mut t, say)?;
     t.checked().map_err(|e| anyhow!("the template: {e}"))
 }
@@ -230,6 +231,11 @@ fn look_of(
             .map(|b| parse_box(b, "--cams"))
             .collect::<Result<_>>()?,
         (None, None) => Vec::new(),
+    };
+    let boxes = if boxes.is_empty() {
+        boxes
+    } else {
+        studio.snap_cams(video, &boxes)?
     };
     if boxes.is_empty() {
         if channel.is_some() && cams.is_none() {

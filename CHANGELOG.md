@@ -5,6 +5,10 @@ which release and commit is running.
 
 ## 0.13.0 (2026-12-13)
 
+- A camera's box (found by the LLM, drawn by a person or given with `--webcam`) is moved onto
+  the overlay's own edges before the clip is cut: a box a few pixels off showed a band of the
+  game beside the streamer. Read on five frames, kept in `<video>.edges.json`; a camera with no
+  clear edge keeps its box.
 - A sound TikTok puts on a video by itself (some accounts get one on every video) is taken off
   with the ✕ beside it when the post asked for none: the clip keeps its own sound. When it
   can't be taken off, the post stops before Post and says so.
