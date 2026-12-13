@@ -703,6 +703,7 @@ impl Studio {
     /// about something the clip doesn't show (\"what I just saw\"), a reaction to a part that was
     /// cut, a question left open: the LLM recuts it from what is said around it, or it is left
     /// out. None: left out.
+    #[allow(clippy::too_many_arguments)]
     fn follow_thread(
         &self,
         llm: &dyn Llm,
