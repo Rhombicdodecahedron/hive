@@ -82,6 +82,8 @@ impl Notes {
     }
 }
 
+/// A saved transcript with more of it than this repeating itself is transcribed again.
+const REDO_LOOPED: f64 = 0.15;
 /// The last part runs this much past its end: the clip ends on the reaction, not on a syllable.
 const TAIL: f64 = 1.2;
 /// Seen from this much before a moment to this much after it, for its setup and its reaction.
@@ -214,7 +216,16 @@ impl Studio {
     pub fn words(&self, video: &Path, language: &str, say: &dyn Fn(&str)) -> Result<Vec<Word>> {
         let path = words::path_for(video);
         if path.is_file() {
-            return words::load(&path);
+            let words = words::load(&path)?;
+            let share = words::looped_share(&words);
+            // saved by a whisper that repeated itself: worth the time to transcribe it again
+            if share < REDO_LOOPED || self.transcriber.is_none() {
+                return Ok(words);
+            }
+            say(&format!(
+                "the saved transcript repeats itself ({:.0}% of it): transcribing again",
+                share * 100.0
+            ));
         }
         let t = self.transcriber.as_ref().ok_or_else(|| {
             Error::Setup(format!(
@@ -294,7 +305,14 @@ impl Studio {
     /// The transcript with what the audience and the sound say written in: the chat's
     /// reactions, the viewers' clips, the parts watched again, the loud moments.
     pub fn notes(&self, video: &Path, words: &[Word], say: &dyn Fn(&str)) -> Result<Notes> {
-        let mut transcript = words::transcript(words);
+        let clean = words::unlooped(words);
+        let unclear = words.len().saturating_sub(clean.len());
+        if unclear > 0 {
+            say(&format!(
+                "{unclear} words of the transcript repeat themselves: marked not understood"
+            ));
+        }
+        let mut transcript = words::transcript(&clean);
         let chat = chat::load(video);
         if let Some(msgs) = &chat {
             let b = chat::bursts(msgs);
@@ -663,7 +681,7 @@ impl Studio {
                 }
             }
             let Some(better) =
-                self.follow_thread(llm.as_ref(), better, notes, duration, opts, say)?
+                self.follow_thread(llm.as_ref(), video, better, notes, duration, opts, say)?
             else {
                 continue;
             };
@@ -688,6 +706,7 @@ impl Studio {
     fn follow_thread(
         &self,
         llm: &dyn Llm,
+        video: &Path,
         mut m: Moment,
         notes: &Notes,
         duration: f64,
@@ -709,7 +728,29 @@ impl Studio {
                 opts.min,
                 opts.max,
             );
-            let answer = llm.ask(prompt::THREAD_SYSTEM, &[Part::Text(text)])?;
+            // what is on screen where each part starts and ends: a chase cut in the middle
+            // reads fine in the words alone
+            let mut times = Vec::new();
+            for s in &m.segments {
+                for t in [s.start - 2.0, s.start + 0.3, s.start + 2.0] {
+                    times.push(t.clamp(0.0, (duration - 0.1).max(0.0)));
+                }
+                for t in [s.end - 2.0, s.end - 0.3, s.end + 2.5] {
+                    times.push(t.clamp(0.0, (duration - 0.1).max(0.0)));
+                }
+            }
+            let sheet = self.media.work_file("edges.png")?;
+            let mut parts = Vec::new();
+            if self
+                .media
+                .grid_of(video, &times, None, 3, 320, 180, &sheet)
+                .is_ok()
+                && let Ok(png) = fs::read(&sheet)
+            {
+                parts.push(Part::Png(png));
+            }
+            parts.push(Part::Text(text));
+            let answer = llm.ask(prompt::THREAD_SYSTEM, &parts)?;
             let Some(thread) = moment::parse_thread(&answer) else {
                 return Ok(Some(m));
             };

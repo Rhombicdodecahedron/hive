@@ -260,17 +260,26 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
     );
     let thread_system = seen[3]["body"]["messages"][0]["content"].as_str().unwrap();
     assert!(thread_system.contains("loose threads"), "{thread_system}");
-    let heard = seen[3]["body"]["messages"][1]["content"][0]["text"]
-        .as_str()
-        .unwrap();
+    let text_of = |i: usize| {
+        seen[i]["body"]["messages"][1]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|c| c["text"].as_str())
+            .unwrap()
+            .to_owned()
+    };
+    let heard = text_of(3);
+    assert!(
+        seen[3]["body"]["messages"][1]["content"][0]["type"] == "image_url",
+        "the screen where each part starts and ends comes with the words"
+    );
     assert!(
         heard.contains("Part 1 (00:01.0 to 00:20.0)")
             && heard.contains("Said in the stream before the clip"),
         "{heard}"
     );
-    let again = seen[4]["body"]["messages"][1]["content"][0]["text"]
-        .as_str()
-        .unwrap();
+    let again = text_of(4);
     assert!(again.contains("Part 1 (00:00.5 to 00:20.0)"), "{again}");
     assert_eq!(seen[0]["url"], "/v1/chat/completions");
     let pick = seen[1]["body"]["messages"][1]["content"][0]["text"]

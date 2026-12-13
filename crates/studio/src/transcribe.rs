@@ -154,7 +154,11 @@ impl Transcriber for WhisperCpp {
             .arg(&self.model)
             .args(["-f"])
             .arg(audio)
-            .args(["-l", language, "-ml", "1", "-sow", "-oj", "-np", "-of"])
+            // -mc 0, -sns: no leaning on the last window's words, no made-up words in the
+            // silences; whisper repeats lines for minutes otherwise
+            .args([
+                "-l", language, "-ml", "1", "-sow", "-mc", "0", "-sns", "-oj", "-np", "-of",
+            ])
             .arg(&out)
             .status()
             .map_err(|_| Error::Missing("whisper-cli (whisper.cpp)"))?;
@@ -205,6 +209,11 @@ impl Transcriber for WhisperServer {
             ("max_len", "1"),
             ("split_on_word", "true"),
             ("temperature", "0"),
+            // whisper repeats a line for minutes when each window leans on the last one's
+            // words, or when it never tries again hotter: on a 2-hour stream, 4 words in 10
+            ("temperature_inc", "0.2"),
+            ("max_context", "0"),
+            ("suppress_nst", "true"),
         ] {
             body.extend_from_slice(
                 format!(

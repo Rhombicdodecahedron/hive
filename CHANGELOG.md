@@ -3,6 +3,19 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.14.0 (2026-12-13)
+
+- Whisper no longer fills minutes with the same line: whisper-server is asked to try again
+  hotter when it loops, without leaning on the last window's words and without made-up words
+  in the silences (`whisper-cli` the same with `-mc 0 -sns`). On a 2-hour stream, 4 words in
+  10 were a repeated line ("c'est magnifique ce que je viens de voir"), and the clips were
+  picked from it. A saved transcript that still repeats itself (over 15%) is transcribed again.
+- What is left of a loop reaches the LLM as `[speech not understood]`, not as words someone
+  said ten times.
+- The last look at each clip also sees the screen where each part starts and ends: a part no
+  longer starts or ends in the middle of a chase, a fight or a fall, nor jumps to another scene
+  while one is under way. The second look is asked the same.
+
 ## 0.13.1 (2026-12-13)
 
 - A camera's box (found by the LLM, drawn by a person or given with `--webcam`) is moved onto

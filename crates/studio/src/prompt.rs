@@ -128,7 +128,10 @@ lead to: shown first, it spoils it. Give the payoff's exact second in beats.
 Every line said in the clip must make sense to someone who sees only the clip. When a line \
 refers to something not shown before it (\"what I just saw\", \"like earlier\", \"him\", \
 \"that\", a plan or a name never introduced), start earlier so the clip takes it in, or drop \
-it. Don't cut, between two parts, the thing a later line talks about.
+it. Don't cut, between two parts, the thing a later line talks about. Look at the frames for \
+this too: no part starts or ends in the middle of an action on screen (a chase, something \
+coming at them, a fight, a fall); take the action whole, from before it starts to once it is \
+over.
 
 Score each from 0 to 10, honestly (most moments are 4 to 7): hook (do the first 2 seconds make \
 you stay), story (setup, payoff and reaction all inside, in order), emotion (laugh, shock, \
@@ -207,6 +210,17 @@ introduced), a question left without its answer, a payoff whose setup was cut, a
 something that happened in a part that was cut, a join between two parts that jumps without \
 the viewer knowing why. Then ask: in its first seconds, does the viewer learn what is going on \
 (what they try, what they fear or bet on)? Does it end on how it turned out?
+
+The picture shows the screen where each part starts and ends, timed in the corner: per part, \
+one row around its start (2 s before, its first moment, 2 s in) and one around its end (2 s \
+before, its last moment, 2.5 s after). The words can be fine while the screen is not: a part \
+never starts or ends in the middle of an action on screen (a chase, a monster or an enemy \
+coming at them, a fight, a fall, a door opening on something), nor jumps to another scene while \
+one is under way. That is a loose thread too: start before the action begins, end once it is \
+over (they got away, they died, they laugh about it), or keep the whole action in one part.
+
+Lines marked [speech not understood] are where the transcript failed: judge those seconds from \
+the picture and the sound around them, never from the words.
 
 When a thread is loose, fix the cut with what is said around it (given with its times): start \
 earlier to take in what a line refers to, take back what a join cut, end later to show the \

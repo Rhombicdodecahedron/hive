@@ -28,6 +28,85 @@ pub struct Line {
     pub text: String,
 }
 
+/// A run of this many words with this few different ones in it is whisper repeating itself
+/// (\"je vais aller à cette dernière salle\" for two minutes), not someone speaking.
+const LOOP_WINDOW: usize = 30;
+const LOOP_VARIETY: f64 = 0.3;
+/// What is written in place of a loop: the LLM knows nothing was understood there.
+pub const UNCLEAR: &str = "[speech not understood]";
+
+fn bare(w: &str) -> String {
+    w.chars()
+        .filter(|c| c.is_alphanumeric() || *c == '\'')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Where the transcript repeats itself: `(first, past_last)` word indexes.
+pub fn loops(words: &[Word]) -> Vec<(usize, usize)> {
+    let bare: Vec<String> = words.iter().map(|w| bare(&w.w)).collect();
+    let mut looped = vec![false; words.len()];
+    for i in 0..words.len().saturating_sub(LOOP_WINDOW) {
+        let window: Vec<&String> = bare[i..i + LOOP_WINDOW]
+            .iter()
+            .filter(|w| !w.is_empty())
+            .collect();
+        let different: std::collections::HashSet<&&String> = window.iter().collect();
+        if !window.is_empty() && (different.len() as f64) / (window.len() as f64) < LOOP_VARIETY {
+            looped[i..i + LOOP_WINDOW]
+                .iter_mut()
+                .for_each(|l| *l = true);
+        }
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        if looped[i] {
+            let start = i;
+            while i < words.len() && looped[i] {
+                i += 1;
+            }
+            out.push((start, i));
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The share of the words that are whisper repeating itself (0 to 1).
+pub fn looped_share(words: &[Word]) -> f64 {
+    if words.is_empty() {
+        return 0.0;
+    }
+    let n: usize = loops(words).iter().map(|(a, b)| b - a).sum();
+    n as f64 / words.len() as f64
+}
+
+/// The words with each loop cut down to its first few words and an [`UNCLEAR`] mark over the
+/// rest: what the LLM reads, so it doesn't build a story on a sentence nobody said ten times.
+pub fn unlooped(words: &[Word]) -> Vec<Word> {
+    const KEPT: usize = 8;
+    let mut out = Vec::with_capacity(words.len());
+    let mut last = 0;
+    for (a, b) in loops(words) {
+        out.extend_from_slice(&words[last..a]);
+        let keep = (a + KEPT).min(b);
+        out.extend_from_slice(&words[a..keep]);
+        if keep < b {
+            out.push(Word {
+                w: UNCLEAR.into(),
+                s: words[keep].s,
+                e: words[b - 1].e,
+                speaker: None,
+            });
+        }
+        last = b;
+    }
+    out.extend_from_slice(&words[last..]);
+    out
+}
+
 /// Words that open a sentence without saying anything: a clip never starts on one.
 const FILLERS: &[&str] = &[
     "euh", "heu", "hum", "hm", "hmm", "bon", "alors", "donc", "ok", "okay", "voilà", "hein", "ben",
@@ -302,5 +381,53 @@ mod tests {
         fix_numbers(&mut words);
         assert_eq!(words[1].w, "5,");
         assert_eq!(words[2].w, "cinq");
+    }
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::{UNCLEAR, Word, looped_share, unlooped};
+
+    fn say(text: &str, from: f64) -> Vec<Word> {
+        text.split_whitespace()
+            .enumerate()
+            .map(|(i, w)| Word {
+                w: w.into(),
+                s: from + i as f64 * 0.3,
+                e: from + i as f64 * 0.3 + 0.25,
+                speaker: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_line_repeated_for_minutes_is_marked_not_understood() {
+        let mut words = say("on a fini le jeu il nous manque juste quatre succès", 0.0);
+        let looped = "je vais aller à cette dernière salle ".repeat(12);
+        words.extend(say(&looped, 10.0));
+        words.extend(say("oh non il a sauté dans le vide Sacha", 40.0));
+        assert!(looped_share(&words) > 0.5);
+        let read = unlooped(&words);
+        let text: Vec<&str> = read.iter().map(|w| w.w.as_str()).collect();
+        assert!(text.contains(&UNCLEAR), "{text:?}");
+        assert!(read.len() < 40, "{}", read.len());
+        assert_eq!(
+            read.last().unwrap().w,
+            "Sacha",
+            "the speech after the loop stays"
+        );
+        assert_eq!(read[0].w, "on");
+    }
+
+    #[test]
+    fn ordinary_speech_is_left_alone() {
+        let words = say(
+            "là il nous manque juste quatre succès c'est faire quinze minutes ici c'est pour ça \
+             qu'on est là à rien faire il faut qu'on soit quatre pour faire tout le jeu en \
+             cauchemar et puis sinon en multijoueur pour faire deux autres modes",
+            0.0,
+        );
+        assert_eq!(looped_share(&words), 0.0);
+        assert_eq!(unlooped(&words), words);
     }
 }
