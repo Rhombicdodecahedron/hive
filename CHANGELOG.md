@@ -3,7 +3,7 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
-## 0.14.0 (2026-12-13)
+## 0.14.1 (2026-12-13)
 
 - Whisper no longer fills minutes with the same line: whisper-server is asked to try again
   hotter when it loops, without leaning on the last window's words and without made-up words
@@ -14,7 +14,9 @@ which release and commit is running.
   said ten times.
 - The last look at each clip also sees the screen where each part starts and ends: a part no
   longer starts or ends in the middle of a chase, a fight or a fall, nor jumps to another scene
-  while one is under way. The second look is asked the same.
+  while one is under way. The second look is asked the same. It says what is on screen at
+  every start and end of a part; one with an action under way (a monster running at them, a
+  fall) makes the clip loose even when its words are calm. Those frames are bigger.
 
 ## 0.13.1 (2026-12-13)
 

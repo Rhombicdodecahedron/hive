@@ -254,11 +254,35 @@ pub struct Thread {
     pub story: String,
 }
 
+/// The edges the thread check saw an action under way at, as "part 1 start: a monster running at
+/// him". Any of them makes a clip loose, whatever its `ok` says.
+fn under_way(v: &Value) -> Vec<String> {
+    v.get("edges")
+        .and_then(Value::as_array)
+        .map(|edges| {
+            edges
+                .iter()
+                .filter(|e| e.get("under_way").and_then(Value::as_bool) == Some(true))
+                .map(|e| {
+                    format!(
+                        "part {} {}: {}",
+                        e.get("part").and_then(Value::as_u64).unwrap_or(0),
+                        e.get("at").and_then(Value::as_str).unwrap_or(""),
+                        e.get("screen")
+                            .and_then(Value::as_str)
+                            .unwrap_or("an action under way")
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The answer of the thread check. Unreadable: None, and the clip stays as the second look cut
 /// it.
 pub fn parse_thread(answer: &str) -> Option<Thread> {
     let v = extract_json(answer)?;
-    let loose: Vec<String> = v
+    let mut loose: Vec<String> = v
         .get("loose")
         .and_then(Value::as_array)
         .map(|l| {
@@ -269,11 +293,19 @@ pub fn parse_thread(answer: &str) -> Option<Thread> {
                 .collect()
         })
         .unwrap_or_default();
+    // an action cut at a part's edge is loose even when the answer calls the clip ok
+    let actions = under_way(&v);
+    let cut_action = !actions.is_empty();
+    loose.extend(
+        actions
+            .into_iter()
+            .map(|a| format!("cut during an action, {a}")),
+    );
     Some(Thread {
-        ok: v
-            .get("ok")
-            .and_then(Value::as_bool)
-            .unwrap_or(loose.is_empty()),
+        ok: !cut_action
+            && v.get("ok")
+                .and_then(Value::as_bool)
+                .unwrap_or(loose.is_empty()),
         segments: match v.get("segments") {
             Some(Value::Array(parts)) => parts.iter().filter_map(segment).collect(),
             _ => vec![],
@@ -498,6 +530,22 @@ mod tests {
         assert!(!t.ok && !t.drop);
         assert_eq!(t.loose.len(), 1, "blank lines aren't threads");
         assert_eq!((t.segments[0].start, t.segments[0].end), (721.0, 760.0));
+        let chase = super::parse_thread(
+            r#"{"edges": [{"part": 1, "at": "start", "screen": "a Santa monster running at him", "under_way": true},
+                          {"part": 1, "at": "end", "screen": "an empty corridor", "under_way": false}],
+                "ok": true, "loose": [], "segments": [], "story": "fine"}"#,
+        )
+        .unwrap();
+        assert!(
+            !chase.ok,
+            "an action cut at an edge is loose, whatever ok says"
+        );
+        assert_eq!(chase.loose.len(), 1);
+        assert!(
+            chase.loose[0].contains("part 1 start: a Santa monster"),
+            "{:?}",
+            chase.loose
+        );
         let fine = super::parse_thread(r#"{"loose": [], "story": "it holds"}"#).unwrap();
         assert!(fine.ok, "nothing loose: ok even unsaid");
         assert!(super::parse_thread("no idea").is_none());

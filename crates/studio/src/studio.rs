@@ -733,7 +733,7 @@ impl Studio {
             // reads fine in the words alone
             let mut times = Vec::new();
             for s in &m.segments {
-                for t in [s.start - 2.0, s.start + 0.3, s.start + 2.0] {
+                for t in [s.start - 2.0, s.start + 0.3, s.start + 2.5] {
                     times.push(t.clamp(0.0, (duration - 0.1).max(0.0)));
                 }
                 for t in [s.end - 2.0, s.end - 0.3, s.end + 2.5] {
@@ -744,7 +744,7 @@ impl Studio {
             let mut parts = Vec::new();
             if self
                 .media
-                .grid_of(video, &times, None, 3, 320, 180, &sheet)
+                .grid_of(video, &times, None, 3, 480, 270, &sheet)
                 .is_ok()
                 && let Ok(png) = fs::read(&sheet)
             {

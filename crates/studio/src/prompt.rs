@@ -228,8 +228,15 @@ answer. Keep it within the length asked and up to 4 parts, in order. When it can
 that length, drop it: a clip people can't follow is scrolled past. A clip whose threads all \
 hold is ok as it is; don't recut it for taste.
 
+Look at the picture first and say, for every start and every end of a part, what is on \
+screen and whether an action is under way there: someone or something coming at them, running \
+away, falling, fighting, a monster in sight. A start or an end with an action under way is a \
+loose thread, even when the words around it are calm.
+
 Answer with JSON only:
-{\"ok\": true|false, \"loose\": [\"the line, and what it lacks\"], \
+{\"edges\": [{\"part\": 1, \"at\": \"start\"|\"end\", \"screen\": \"what is on screen\", \
+\"under_way\": true|false}], \
+\"ok\": true|false, \"loose\": [\"the line, and what it lacks\"], \
 \"segments\": [[\"mm:ss.s\", \"mm:ss.s\"]], \"drop\": true|false, \
 \"story\": \"one sentence: the story as the viewer follows it, or why it can't be followed\"}
 segments: the fixed cut, only when not ok and fixable; empty otherwise. Times are those of the \
