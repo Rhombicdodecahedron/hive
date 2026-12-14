@@ -520,8 +520,17 @@ fn stream_graph(
         }
         g.push_str(&format!("hstack=inputs={n}[cam];"));
     }
+    // the cameras are already on top: blurred out of the game below, never twice the face
+    let mut src = "gamesrc".to_owned();
+    for (i, [cx, cy, cw, ch]) in st.webcams.iter().enumerate() {
+        g.push_str(&format!(
+            "[{src}]split[gk{i}][gb{i}];[gb{i}]crop=iw*{cw:.4}:ih*{ch:.4}:iw*{cx:.4}:ih*{cy:.4},boxblur=24:2[gbl{i}];\
+             [gk{i}][gbl{i}]overlay=W*{cx:.4}:H*{cy:.4}[gm{i}];"
+        ));
+        src = format!("gm{i}");
+    }
     g.push_str(&format!(
-        "[gamesrc]scale=-2:{game}:force_original_aspect_ratio=increase,crop={w}:{game}[game];\
+        "[{src}]scale=-2:{game}:force_original_aspect_ratio=increase,crop={w}:{game}[game];\
          [cam][game]vstack=inputs=2"
     ));
     let fonts_dir = escape_path(font.parent().unwrap_or(Path::new(".")));

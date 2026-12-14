@@ -365,6 +365,36 @@ impl Media {
         Ok(out.stdout)
     }
 
+    /// Where the picture inside `area` changes completely between `from` and `to` (a cut to
+    /// another scene, another streamer's camera): times of the video.
+    pub fn scene_cuts(&self, video: &Path, from: f64, to: f64, area: [f64; 4]) -> Result<Vec<f64>> {
+        let [x, y, w, h] = area;
+        let mut cmd = Command::new(&self.ffmpeg);
+        cmd.args(["-hide_banner", "-ss", &format!("{:.2}", from.max(0.0)), "-t"])
+            .arg(format!("{:.2}", (to - from).max(0.1)))
+            .arg("-i")
+            .arg(video)
+            .args([
+                "-an",
+                "-vf",
+                &format!(
+                    "crop=iw*{w:.4}:ih*{h:.4}:iw*{x:.4}:ih*{y:.4},scale=160:-2,select='gt(scene,0.5)',showinfo"
+                ),
+                "-f",
+                "null",
+                "-",
+            ]);
+        let out = self.run("ffmpeg", &mut cmd)?;
+        let log = String::from_utf8_lossy(&out.stderr);
+        Ok(log
+            .lines()
+            .filter(|l| l.contains("Parsed_showinfo"))
+            .filter_map(|l| l.split("pts_time:").nth(1))
+            .filter_map(|t| t.split_whitespace().next()?.parse::<f64>().ok())
+            .map(|t| from.max(0.0) + t)
+            .collect())
+    }
+
     pub fn frame(&self, video: &Path, t: f64, out: &Path) -> Result<()> {
         let mut cmd = Command::new(&self.ffmpeg);
         cmd.args([

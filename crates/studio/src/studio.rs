@@ -901,6 +901,48 @@ impl Studio {
         Ok(Cow::Owned(layout))
     }
 
+    /// A part cut back where its camera's picture changes completely near its start or its
+    /// end: in a compilation, that is the next streamer's moment, which the tail or a loose cut
+    /// ran into. Inside the game the camera stays the same, so a cut in the game counts for
+    /// nothing here.
+    fn keep_to_one_scene(
+        &self,
+        video: &Path,
+        layout: &Layout,
+        segments: Vec<Segment>,
+    ) -> Vec<Segment> {
+        let cams: Vec<[f64; 4]> = match (&layout.template, &layout.stream) {
+            (Some(t), _) => t.camera_sources(),
+            (None, Some(s)) => s.webcams.clone(),
+            (None, None) => Vec::new(),
+        };
+        let Some(cam) = cams.first().copied() else {
+            return segments;
+        };
+        segments
+            .into_iter()
+            .map(|mut s| {
+                const EDGE: f64 = 3.0;
+                const LEAST: f64 = 3.0;
+                if let Ok(cuts) =
+                    self.media
+                        .scene_cuts(video, s.start, (s.start + EDGE).min(s.end), cam)
+                    && let Some(c) = cuts.iter().rev().find(|c| s.end - **c > LEAST)
+                {
+                    s.start = *c + 0.05;
+                }
+                if let Ok(cuts) =
+                    self.media
+                        .scene_cuts(video, (s.end - EDGE).max(s.start), s.end, cam)
+                    && let Some(c) = cuts.iter().find(|c| **c - s.start > LEAST)
+                {
+                    s.end = *c - 0.05;
+                }
+                s
+            })
+            .collect()
+    }
+
     /// The cameras in one clip's own frames (four of them), when the one found across the video
     /// isn't there. Kept in `<video>.clipcams.json`.
     fn clip_cams(&self, video: &Path, played: &[Segment]) -> Result<Vec<[f64; 4]>> {
@@ -1163,6 +1205,8 @@ impl Studio {
         if let Some(dir) = out.parent() {
             fs::create_dir_all(dir).map_err(|e| Error::write(dir, e))?;
         }
+        let layout = self.clip_layout(video, &segments)?;
+        let segments = self.keep_to_one_scene(video, &layout, segments);
         let mut beats = crate::template::beats(&m.effects, &segments);
         // the peak first, then the story from its setup: the effects move on with the story
         let mut played = segments.clone();
@@ -1174,7 +1218,6 @@ impl Studio {
             }
             played.insert(0, *t);
         }
-        let layout = self.clip_layout(video, &played)?;
         self.media
             .render(video, &played, &words, &m.hook, &layout, &beats, out)?;
         let seconds = self.media.duration(out)?;

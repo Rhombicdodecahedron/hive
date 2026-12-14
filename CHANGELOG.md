@@ -3,6 +3,14 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.15.1 (2026-12-14)
+
+- A clip of a compilation stays on its own moment: the end (and the start) is cut back where the
+  streamer's camera changes completely, so a clip no longer finishes on the next streamer's
+  scene for a second or two.
+- The streamer's webcam is blurred inside the game below it: on a stream layout the face was
+  shown twice, once on top and once small inside the game.
+
 ## 0.15.0 (2026-12-14)
 
 - The camera is checked on each clip's own frames. A camera found across a long video (asked
