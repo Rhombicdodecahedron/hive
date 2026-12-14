@@ -10,4 +10,4 @@ mod screen;
 
 pub use analysis::PostInsights;
 pub use app::App;
-pub use flow::{OwnPost, TikTok};
+pub use flow::{OwnPost, ProfileSeen, TikTok};

@@ -26,6 +26,9 @@ placeholder_prefix = "user"
 edit_profile = 'new UiSelector().text("Edit profile")'
 username_row = 'new UiSelector().text("Username")'
 row_value = 'new UiSelector().className("android.widget.TextView")'
+# Its other rows, read and changed the same way: the value is right of the word.
+name_row = 'new UiSelector().text("Name")'
+bio_row = 'new UiSelector().text("Bio")'
 
 [sign_in]
 # "Switch account" ends with "Add account".

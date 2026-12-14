@@ -52,6 +52,13 @@ fn fills(grid: Rect, boxes: &[Rect]) -> bool {
         .is_some_and(|b| b >= grid.bottom())
 }
 
+/// What "Edit profile" shows of the account.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct ProfileSeen {
+    pub name: Option<String>,
+    pub bio: Option<String>,
+}
+
 /// What one of the account's own videos shows under it and beside it.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct OwnPost {
@@ -413,6 +420,45 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             return self.profile_top(false);
         }
         Ok(Some((label, text)))
+    }
+
+    /// "Edit profile" opened on `handle`'s profile.
+    pub fn open_edit_profile(&mut self, handle: &Handle) -> Result<()> {
+        let (t, p) = (self.app.timeouts.clone(), self.app.profile.clone());
+        self.open_on(handle)?;
+        let Some(edit) = self.find1(&p.edit_profile, t.launch)? else {
+            return Err(Error::App("no \"Edit profile\" on the profile".into()));
+        };
+        self.tap(&edit)?;
+        if self.find1(&p.username_row, t.launch)?.is_none() {
+            return Err(Error::App("\"Edit profile\" didn't open".into()));
+        }
+        Ok(())
+    }
+
+    /// What "Edit profile" shows beside a row's word (`Name`, `Bio`): the value right of it.
+    fn row_text(&mut self, row: &str) -> Result<Option<String>> {
+        let Some(row) = self.find1(row, 0.0)? else {
+            return Ok(None);
+        };
+        let r = self.ui.rect(&row)?;
+        let middle = r.y + r.height / 2;
+        for v in self.ui.find_all(&sel(&self.app.profile.row_value), None)? {
+            let vr = self.ui.rect(&v)?;
+            if vr.x > r.right() && vr.y <= middle && middle <= vr.bottom() {
+                return Ok(Some(self.ui.text(&v)?.trim().to_owned()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The name and bio "Edit profile" shows.
+    pub fn read_edit_profile(&mut self) -> Result<ProfileSeen> {
+        let p = self.app.profile.clone();
+        Ok(ProfileSeen {
+            name: self.row_text(&p.name_row)?,
+            bio: self.row_text(&p.bio_row)?,
+        })
     }
 
     /// The handle beside "Username" in "Edit profile", then back to the profile.

@@ -127,6 +127,15 @@ enum Command {
         #[arg(long)]
         phone: Option<Serial>,
     },
+    /// The account's name and bio, as "Edit profile" shows them.
+    Profile {
+        account: Handle,
+        #[arg(long)]
+        phone: Option<Serial>,
+        /// Leave the phone on "Edit profile" (to read its screen with `hive screen --xml`).
+        #[arg(long)]
+        stay: bool,
+    },
     /// A picture of the phone's screen, or its UI elements as XML (to fix a selector).
     Screen {
         #[arg(long)]
@@ -395,6 +404,16 @@ fn run(cli: Cli) -> Result<()> {
             let mut say = |s: &str| eprintln!("{s}");
             let posts = hive.read_posts(&account, phone.as_ref(), max, insights, &mut say)?;
             println!("{}", serde_json::to_string_pretty(&posts)?);
+        }
+        Command::Profile {
+            account,
+            phone,
+            stay,
+        } => {
+            let hive = Hive::open()?;
+            let mut say = |s: &str| eprintln!("{s}");
+            let seen = hive.profile(&account, phone.as_ref(), stay, &mut say)?;
+            println!("{}", serde_json::to_string_pretty(&seen)?);
         }
         Command::SignIn { email, phone } => {
             let hive = Hive::open()?;

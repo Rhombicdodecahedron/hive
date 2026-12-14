@@ -17,6 +17,8 @@ pub struct Profile {
     pub edit_profile: String,
     pub username_row: String,
     pub row_value: String,
+    pub name_row: String,
+    pub bio_row: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
