@@ -27,6 +27,7 @@ pub mod media;
 pub mod moment;
 pub mod prompt;
 pub mod render;
+pub mod scene;
 mod settings;
 pub mod signals;
 mod studio;

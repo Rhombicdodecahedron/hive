@@ -365,12 +365,18 @@ impl Media {
         Ok(out.stdout)
     }
 
-    /// Where the picture inside `area` changes completely between `from` and `to` (a cut to
-    /// another scene, another streamer's camera): times of the video.
-    pub fn scene_cuts(&self, video: &Path, from: f64, to: f64, area: [f64; 4]) -> Result<Vec<f64>> {
+    /// The picture inside `area` from `from` to `to`, small and grey, for `scene::switch`.
+    pub fn area_frames(
+        &self,
+        video: &Path,
+        from: f64,
+        to: f64,
+        area: [f64; 4],
+    ) -> Result<Vec<Vec<u8>>> {
+        use crate::scene::{FPS, HEIGHT, WIDTH};
         let [x, y, w, h] = area;
         let mut cmd = Command::new(&self.ffmpeg);
-        cmd.args(["-hide_banner", "-ss", &format!("{:.2}", from.max(0.0)), "-t"])
+        cmd.args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{:.2}", from.max(0.0)), "-t"])
             .arg(format!("{:.2}", (to - from).max(0.1)))
             .arg("-i")
             .arg(video)
@@ -378,20 +384,17 @@ impl Media {
                 "-an",
                 "-vf",
                 &format!(
-                    "crop=iw*{w:.4}:ih*{h:.4}:iw*{x:.4}:ih*{y:.4},scale=160:-2,select='gt(scene,0.5)',showinfo"
+                    "crop=iw*{w:.4}:ih*{h:.4}:iw*{x:.4}:ih*{y:.4},fps={FPS},scale={WIDTH}:{HEIGHT},format=gray"
                 ),
                 "-f",
-                "null",
+                "rawvideo",
                 "-",
             ]);
         let out = self.run("ffmpeg", &mut cmd)?;
-        let log = String::from_utf8_lossy(&out.stderr);
-        Ok(log
-            .lines()
-            .filter(|l| l.contains("Parsed_showinfo"))
-            .filter_map(|l| l.split("pts_time:").nth(1))
-            .filter_map(|t| t.split_whitespace().next()?.parse::<f64>().ok())
-            .map(|t| from.max(0.0) + t)
+        Ok(out
+            .stdout
+            .chunks_exact(WIDTH * HEIGHT)
+            .map(<[u8]>::to_vec)
             .collect())
     }
 

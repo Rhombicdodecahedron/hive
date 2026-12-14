@@ -3,6 +3,12 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.15.2 (2026-12-14)
+
+- The switch to the next moment of a compilation is found through a crossfade too: the camera's
+  box is compared with how it looked inside the moment, not frame by frame, so a half-second
+  fade to another streamer no longer slips through and ends the clip on their scene.
+
 ## 0.15.1 (2026-12-14)
 
 - A clip of a compilation stays on its own moment: the end (and the start) is cut back where the

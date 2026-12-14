@@ -922,21 +922,28 @@ impl Studio {
         segments
             .into_iter()
             .map(|mut s| {
-                const EDGE: f64 = 3.0;
+                const EDGE: f64 = 4.0;
                 const LEAST: f64 = 3.0;
-                if let Ok(cuts) =
-                    self.media
-                        .scene_cuts(video, s.start, (s.start + EDGE).min(s.end), cam)
-                    && let Some(c) = cuts.iter().rev().find(|c| s.end - **c > LEAST)
-                {
-                    s.start = *c + 0.05;
+                let fps = crate::scene::FPS;
+                let head = (s.start + EDGE).min(s.end);
+                if let Ok(mut frames) = self.media.area_frames(video, s.start, head, cam) {
+                    // looked at backwards, from inside the moment out to its start
+                    frames.reverse();
+                    if let Some(j) = crate::scene::switch(&frames) {
+                        let start = s.start + (frames.len() - j) as f64 / fps;
+                        if s.end - start > LEAST {
+                            s.start = start;
+                        }
+                    }
                 }
-                if let Ok(cuts) =
-                    self.media
-                        .scene_cuts(video, (s.end - EDGE).max(s.start), s.end, cam)
-                    && let Some(c) = cuts.iter().find(|c| **c - s.start > LEAST)
+                let tail = (s.end - EDGE).max(s.start);
+                if let Ok(frames) = self.media.area_frames(video, tail, s.end, cam)
+                    && let Some(j) = crate::scene::switch(&frames)
                 {
-                    s.end = *c - 0.05;
+                    let end = tail + j as f64 / fps - 0.05;
+                    if end - s.start > LEAST {
+                        s.end = end;
+                    }
                 }
                 s
             })
