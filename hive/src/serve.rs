@@ -8,6 +8,8 @@
 //!   POST   /api/phones/{serial}/wake|sleep
 //!   GET    /api/phones/{serial}/screen.png
 //!   POST   /api/posts                      post now: {account, files, caption…}  → job
+//!   POST   /api/accounts/{account}/profile {bio?, photo?, draft?}: change the bio, the photo
+//!                                          (a path, from /api/uploads); neither: read → job
 //!   GET    /api/jobs, /api/jobs/{id}
 //!   GET    /api/queue
 //!   POST   /api/queue                      plan a post: {…, at}                  → entry
@@ -831,6 +833,49 @@ fn route(state: &Shared, method: &Method, parts: &[&str], body: &str) -> Result<
                     Ok(json!({"account": account, "posts": posts}))
                 },
             );
+            (202, json!({"job": id}))
+        }
+        (Method::Post, ["api", "accounts", account, "profile"]) => {
+            let account = Handle::new(account)?;
+            let v: Value = serde_json::from_str(if body.trim().is_empty() { "{}" } else { body })
+                .context("the body isn't JSON")?;
+            let bio = v["bio"].as_str().map(str::to_owned);
+            let photo = v["photo"].as_str().map(PathBuf::from);
+            let draft = v["draft"].as_bool().unwrap_or(false);
+            let only = v["phone"].as_str().map(Serial::new).transpose()?;
+            if let Some(p) = &photo
+                && !p.is_file()
+            {
+                return Err(anyhow!(Error::Invalid(format!(
+                    "{} isn't a file on this computer",
+                    p.display()
+                ))));
+            }
+            let label = match (&bio, &photo) {
+                (None, None) => format!("read @{account}'s profile"),
+                _ => format!("change @{account}'s profile"),
+            };
+            let id = state.start_job("profile", label, None, move |st, cancel, say| {
+                cancel.check()?;
+                if bio.is_none() && photo.is_none() {
+                    let seen = st.hive.profile(&account, only.as_ref(), false, say)?;
+                    return Ok(json!({"account": account, "after": seen}));
+                }
+                let report = st.hive.change_profile(
+                    &account,
+                    only.as_ref(),
+                    bio,
+                    photo.as_deref(),
+                    draft,
+                    say,
+                )?;
+                say(if report.problems.is_empty() {
+                    "profile changed"
+                } else {
+                    "profile left for you to finish"
+                });
+                Ok(serde_json::to_value(report)?)
+            });
             (202, json!({"job": id}))
         }
         (Method::Post, ["api", "posts"]) => {

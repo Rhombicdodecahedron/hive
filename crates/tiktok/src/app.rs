@@ -17,6 +17,21 @@ pub struct Profile {
     pub edit_profile: String,
     pub username_row: String,
     pub row_value: String,
+    pub edit_pencil: String,
+    pub name_row: String,
+    pub bio_row: String,
+    pub bio_empty: String,
+    pub bio_field: String,
+    pub bio_save: String,
+    pub bio_cancel: String,
+    pub bio_discard: String,
+    pub bio_max: usize,
+    pub change_photo: String,
+    pub upload_photo: String,
+    pub crop_screen: String,
+    pub crop_story_ticked: String,
+    pub crop_save: String,
+    pub crop_cancel: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

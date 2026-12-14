@@ -23,9 +23,32 @@ account_choice = 'new UiSelector().descriptionMatches("(?i)@?{handle}")'
 # ("@user7395027716") instead of the account's handle, until it reloads.
 placeholder_prefix = "user"
 # "Edit profile" lists the handle beside "Username" even while the label shows a made-up one.
+# Older apps have an "Edit profile" button under the counts; TikTok 47 has a pencil, top left,
+# with no word or description: the focusable picture above the account's name, leftmost.
 edit_profile = 'new UiSelector().text("Edit profile")'
+edit_pencil = 'new UiSelector().className("android.widget.ImageView").focusable(true)'
 username_row = 'new UiSelector().text("Username")'
 row_value = 'new UiSelector().className("android.widget.TextView")'
+# Its other rows, read and changed the same way: the value is right of the word.
+name_row = 'new UiSelector().text("Name")'
+bio_row = 'new UiSelector().text("Bio")'
+# What the Bio row says while there is none.
+bio_empty = "Write a short description"
+# A tap on Bio opens its own screen: one box (up to bio_max characters), Cancel and Save.
+bio_field = 'new UiSelector().className("android.widget.EditText")'
+bio_save = 'new UiSelector().className("android.widget.Button").text("Save")'
+bio_cancel = 'new UiSelector().className("android.widget.Button").text("Cancel")'
+# Cancel once something was typed asks "Save bio?": this leaves without saving.
+bio_discard = 'new UiSelector().className("android.widget.Button").textStartsWith("Don")'
+bio_max = 160
+# "Change photo", then "Upload photo" opens the same picker as a post (one photo only), then
+# "Crop" with Cancel and Save, and a box to post the photo to the Story too: left unticked.
+change_photo = 'new UiSelector().text("Change photo")'
+upload_photo = 'new UiSelector().description("Upload photo")'
+crop_screen = 'new UiSelector().text("Crop")'
+crop_story_ticked = 'new UiSelector().className("android.widget.CheckBox").checked(true)'
+crop_save = 'new UiSelector().className("android.widget.Button").text("Save")'
+crop_cancel = 'new UiSelector().className("android.widget.Button").text("Cancel")'
 
 [sign_in]
 # "Switch account" ends with "Add account".

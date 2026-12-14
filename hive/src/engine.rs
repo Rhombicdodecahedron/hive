@@ -14,7 +14,7 @@ use hive_core::{
     Cancel, Device, Error, Handle, Media, Phone, PhoneMemory, PhoneNotes, Post, PostReport, Serial,
     choose_phones,
 };
-use hive_tiktok::{App, OwnPost, TikTok};
+use hive_tiktok::{App, OwnPost, ProfileChange, ProfileReport, ProfileSeen, TikTok};
 use hive_uia2::{Session, ensure_installed};
 use jiff::Zoned;
 use serde::Serialize;
@@ -482,6 +482,21 @@ impl Hive {
         insights: usize,
         say: &mut dyn FnMut(&str),
     ) -> Result<Vec<OwnPost>, Error> {
+        self.on_account_phone(account, only, false, say, |tt| {
+            tt.read_own_posts(account, max, insights)
+        })
+    }
+
+    /// `work` on TikTok, on a phone holding `account` (locked meanwhile). With `stay`, the
+    /// phone is left on the screen `work` ended on, for a person or `hive screen` to look at.
+    fn on_account_phone<T>(
+        &self,
+        account: &Handle,
+        only: Option<&Serial>,
+        stay: bool,
+        say: &mut dyn FnMut(&str),
+        work: impl FnOnce(&mut TikTok<'_, Session, AdbDevice>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         let config = self.config().map_err(|e| Error::Invalid(e.to_string()))?;
         let mut phones = self.adb.phones()?;
         if let Some(only) = only {
@@ -509,13 +524,82 @@ impl Hive {
         let result = (|| {
             ensure_installed(&dev, &self.home.apks_dir())?;
             let mut session = Session::start(dev.clone())?;
-            TikTok::new(&mut session, &dev, &self.app, say).read_own_posts(account, max, insights)
+            work(&mut TikTok::new(&mut session, &dev, &self.app, say))
         })();
-        rest(&dev, &restore);
+        if stay {
+            rest_here(&dev, &restore);
+        } else {
+            rest(&dev, &restore);
+        }
         if result.is_ok() {
             self.remember(|m| m.has(&serial, account, &now()));
         }
         result
+    }
+
+    /// The account's name and bio as "Edit profile" shows them.
+    pub fn profile(
+        &self,
+        account: &Handle,
+        only: Option<&Serial>,
+        stay: bool,
+        say: &mut dyn FnMut(&str),
+    ) -> Result<ProfileSeen, Error> {
+        self.on_account_phone(account, only, stay, say, |tt| {
+            tt.open_edit_profile(account)?;
+            tt.read_edit_profile()
+        })
+    }
+
+    /// Change the account's bio and photo from "Edit profile". The photo is pushed into the
+    /// phone's gallery for the picker, and taken out again once it's done.
+    pub fn change_profile(
+        &self,
+        account: &Handle,
+        only: Option<&Serial>,
+        bio: Option<String>,
+        photo: Option<&std::path::Path>,
+        draft: bool,
+        say: &mut dyn FnMut(&str),
+    ) -> Result<ProfileReport, Error> {
+        if let Some(photo) = photo {
+            let ext = photo
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
+                return Err(Error::Invalid(format!(
+                    "{} isn't a picture TikTok takes (jpg, png or webp)",
+                    photo.display()
+                )));
+            }
+        }
+        let change = ProfileChange {
+            bio,
+            photo: photo.is_some(),
+            draft,
+        };
+        self.on_account_phone(account, only, false, say, |tt| {
+            tt.open_edit_profile(account)?;
+            let pushed = match photo {
+                Some(photo) => {
+                    let stamp = Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
+                    Some(push_to_gallery(
+                        tt.device(),
+                        GalleryKind::Image,
+                        &[photo],
+                        &stamp,
+                    )?)
+                }
+                None => None,
+            };
+            let report = tt.change_profile(&change);
+            if let Some(pushed) = &pushed {
+                remove_from_gallery(tt.device(), pushed);
+            }
+            report
+        })
     }
 
     /// Install the UI server on the phone. True when it was missing.

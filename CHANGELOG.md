@@ -3,6 +3,16 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.16.0 (2026-12-14)
+
+- `hive profile @account --bio "…" --photo face.jpg` and `POST /api/accounts/{account}/profile`
+  change an account's bio and profile photo from TikTok's "Edit profile", on a phone that holds
+  it. The photo is the account's only: "Post this photo to Story" is unticked if TikTok ticked
+  it. `--draft` types and picks everything, then cancels; with neither, the name and bio are
+  read.
+- TikTok 47 has a pencil instead of the "Edit profile" button: the handle hidden behind a
+  made-up "@user…" is read from "Edit profile" again.
+
 ## 0.15.2 (2026-12-14)
 
 - The switch to the next moment of a compilation is found through a crossfade too: the camera's

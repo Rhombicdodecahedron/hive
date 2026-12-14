@@ -10,7 +10,7 @@ use hive_core::{
     Device, Direction, ElementId, Error, Handle, Media, Post, Rect, Result, Selector, Serial, Ui,
     Visibility, keycode,
 };
-use hive_tiktok::{App, TikTok};
+use hive_tiktok::{App, ProfileChange, TikTok};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -21,6 +21,9 @@ enum Screen {
     Editor,
     Posting,
     EditProfile,
+    // "Edit profile"'s own screens: the bio's box, and the photo's Crop
+    BioEdit,
+    Crop,
     Done,
     // signing in another account
     WelcomeBack,
@@ -74,6 +77,8 @@ struct FakeTikTok {
     placeholder_after_switch: usize,
     /// Whether "Edit profile" shows the account's own handle.
     edit_profile: bool,
+    /// TikTok 47's pencil, top left, in place of the "Edit profile" button.
+    pencil: bool,
     switches: usize,
     /// How many more times the switcher opens without listing the accounts (a pop-up over it).
     sheet_empty: usize,
@@ -90,6 +95,17 @@ struct FakeTikTok {
     /// The account's videos, newest first: caption and views; which one the player shows.
     videos: Vec<(String, u64)>,
     playing: usize,
+    /// The profile: its bio, what the bio's box holds, "Save bio?" showing, the newest
+    /// picture of the gallery set as the photo.
+    bio: String,
+    bio_typed: Option<String>,
+    bio_dialog: bool,
+    photo_sheet: bool,
+    /// The picker opened for the profile's photo (its Next goes to Crop).
+    avatar: bool,
+    story_ticked: bool,
+    photo: Option<usize>,
+    to_story: bool,
 }
 
 impl FakeTikTok {
@@ -122,6 +138,7 @@ impl FakeTikTok {
             placeholder: 0,
             placeholder_after_switch: 0,
             edit_profile: false,
+            pencil: false,
             switches: 0,
             sheet_empty: 0,
             auto_sound: None,
@@ -132,6 +149,14 @@ impl FakeTikTok {
             avatar_sheet: false,
             videos: vec![],
             playing: 0,
+            bio: String::new(),
+            bio_typed: None,
+            bio_dialog: false,
+            photo_sheet: false,
+            avatar: false,
+            story_ticked: false,
+            photo: None,
+            to_story: false,
         }
     }
 
@@ -208,6 +233,22 @@ impl Ui for FakeTikTok {
                 vec![]
             });
         }
+        if self.bio_dialog {
+            return Ok(if s.contains("textStartsWith(\"Don\")") {
+                ids(&["bio_discard"])
+            } else if s.contains("text(\"Save\")") {
+                ids(&["bio_save"])
+            } else {
+                vec![]
+            });
+        }
+        if self.photo_sheet {
+            return Ok(if s.contains("description(\"Upload photo\")") {
+                ids(&["upload_photo"])
+            } else {
+                vec![]
+            });
+        }
         if self.avatar_sheet {
             return Ok(if s.contains("Your avatar, your style") {
                 ids(&["avatar_sheet"])
@@ -232,10 +273,29 @@ impl Ui for FakeTikTok {
             }
             Home if s.contains("description(\"Profile\")") => ids(&["tab_profile"]),
             Home if self.edit_profile && s.contains("text(\"Edit profile\")") => ids(&["edit"]),
-            EditProfile if s.contains("text(\"Username\")") => ids(&["username_row"]),
-            EditProfile if s.contains("android.widget.TextView") => {
-                ids(&["name_row", "name_val", "username_row", "username_val"])
+            // TikTok 47: a pencil top left, and the grid's pictures, focusable too
+            Home if self.pencil && s.contains("ImageView") && s.contains("focusable(true)") => {
+                ids(&["tile_picture", "pencil"])
             }
+            EditProfile if s.contains("text(\"Username\")") => ids(&["username_row"]),
+            EditProfile if s.contains("text(\"Name\")") => ids(&["name_row"]),
+            EditProfile if s.contains("text(\"Bio\")") => ids(&["bio_row"]),
+            EditProfile if s.contains("text(\"Change photo\")") => ids(&["change_photo"]),
+            EditProfile if s.contains("android.widget.TextView") => ids(&[
+                "name_row",
+                "name_val",
+                "username_row",
+                "username_val",
+                "bio_row",
+                "bio_val",
+            ]),
+            BioEdit if s.contains("EditText") => ids(&["bio_field"]),
+            BioEdit if s.contains("text(\"Save\")") => ids(&["bio_save"]),
+            BioEdit if s.contains("text(\"Cancel\")") => ids(&["bio_cancel"]),
+            Crop if s.contains("text(\"Crop\")") => ids(&["crop"]),
+            Crop if s.contains("checked(true)") && self.story_ticked => ids(&["story_box"]),
+            Crop if s.contains("text(\"Save\")") => ids(&["crop_save"]),
+            Crop if s.contains("text(\"Cancel\")") => ids(&["crop_cancel"]),
             Home if s.contains("tv_play_count") => (0..self.videos.len())
                 .map(|i| ElementId(format!("tile:{i}")))
                 .collect(),
@@ -307,6 +367,11 @@ impl Ui for FakeTikTok {
             "username_val" => self.current.clone(),
             "name_row" => "Name".into(),
             "name_val" => "Alex".into(),
+            "bio_row" => "Bio".into(),
+            "bio_val" if self.bio.is_empty() => {
+                "Write a short description about who you are or what you do".into()
+            }
+            "bio_val" => self.bio.clone(),
             "name_btn" => "Alex ▾".into(),
             "next_picker" => format!("Next ({})", self.picked.len()),
             "pill" => self
@@ -373,6 +438,32 @@ impl Ui for FakeTikTok {
                 width: 400,
                 height: 40,
             },
+            "name_row" => Rect {
+                x: 40,
+                y: 690,
+                width: 300,
+                height: 60,
+            },
+            // the value's box starts where the word's ends, as on TikTok 47
+            "bio_row" => Rect {
+                x: 84,
+                y: 1364,
+                width: 330,
+                height: 96,
+            },
+            "bio_val" => Rect {
+                x: 414,
+                y: 1364,
+                width: 534,
+                height: 276,
+            },
+            "pencil" => Rect {
+                x: 24,
+                y: 104,
+                width: 102,
+                height: 108,
+            },
+            "tile_picture" => Self::cell(3),
             "pill" => Rect {
                 x: 337,
                 y: 192,
@@ -436,7 +527,42 @@ impl Ui for FakeTikTok {
                 self.draft_prompt = false;
                 self.discarded = true;
             }
-            "edit" => self.screen = EditProfile,
+            "edit" | "pencil" => self.screen = EditProfile,
+            "bio_row" => {
+                self.screen = BioEdit;
+                self.bio_typed = None;
+            }
+            "bio_save" => {
+                if let Some(t) = self.bio_typed.take() {
+                    self.bio = t;
+                }
+                self.bio_dialog = false;
+                self.screen = EditProfile;
+            }
+            "bio_cancel" if self.bio_typed.is_some() => self.bio_dialog = true,
+            "bio_cancel" => self.screen = EditProfile,
+            "bio_discard" => {
+                self.bio_dialog = false;
+                self.bio_typed = None;
+                self.screen = EditProfile;
+            }
+            "change_photo" => self.photo_sheet = true,
+            "upload_photo" => {
+                self.photo_sheet = false;
+                self.avatar = true;
+                self.picked.clear();
+                self.screen = Picker;
+            }
+            "next_picker" if self.avatar => self.screen = Crop,
+            "story_box" => self.story_ticked = false,
+            "crop_save" => {
+                self.photo = self.picked.first().copied();
+                self.to_story = self.story_ticked;
+                self.avatar = false;
+                self.screen = EditProfile;
+            }
+            // back to the picker, as on a phone
+            "crop_cancel" => self.screen = Picker,
             "create" => self.screen = Camera,
             "gallery" => self.screen = Picker,
             "next_picker" => self.screen = Editor,
@@ -466,6 +592,7 @@ impl Ui for FakeTikTok {
                     && (self.sticky_suggestions || !text.ends_with(char::is_whitespace));
             }
             "title" => self.title = text.into(),
+            "bio_field" => self.bio_typed = Some(text.into()),
             "email_field" => self.email = text.into(),
             "code_field" if text == self.mailed.0 => {
                 let new = self.mailed.1.clone();
@@ -528,6 +655,9 @@ impl Ui for FakeTikTok {
                 Screen::EditProfile | Screen::Switcher | Screen::Player
             ) {
                 self.screen = Screen::Home;
+            } else if self.screen == Screen::Picker && self.avatar {
+                self.avatar = false;
+                self.screen = Screen::EditProfile;
             }
         }
         Ok(())
@@ -1201,4 +1331,94 @@ fn a_draft_never_meets_the_question() {
         !report.posted && !ui.posted && !ui.confirm_dialog,
         "{report:?}"
     );
+}
+
+fn profile_change(bio: Option<&str>, photo: bool, draft: bool) -> ProfileChange {
+    ProfileChange {
+        bio: bio.map(str::to_owned),
+        photo,
+        draft,
+    }
+}
+
+#[test]
+fn the_bio_is_changed_on_the_right_account_from_the_pencil() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist", "nuitblanche"]);
+    ui.pencil = true;
+    let dev = device();
+    let mut say = |_: &str| {};
+    let nuit = Handle::new("nuitblanche").unwrap();
+    let report = {
+        let mut tt = TikTok::new(&mut ui, &dev, &app, &mut say);
+        tt.open_edit_profile(&nuit).unwrap();
+        tt.change_profile(&profile_change(Some("Des nuits de clips"), false, false))
+            .unwrap()
+    };
+    assert_eq!(ui.current, "nuitblanche");
+    assert_eq!(ui.bio, "Des nuits de clips");
+    assert_eq!(report.before.bio.as_deref(), Some(""));
+    assert_eq!(report.after.bio.as_deref(), Some("Des nuits de clips"));
+    assert_eq!(report.after.name.as_deref(), Some("Alex"));
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+}
+
+#[test]
+fn a_profile_draft_types_and_picks_but_saves_nothing() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.bio = "Avant".into();
+    ui.pencil = true;
+    let dev = device();
+    let mut say = |_: &str| {};
+    let report = {
+        let mut tt = TikTok::new(&mut ui, &dev, &app, &mut say);
+        tt.open_edit_profile(&Handle::new("pixelheist").unwrap())
+            .unwrap();
+        tt.change_profile(&profile_change(Some("Après"), true, true))
+            .unwrap()
+    };
+    assert_eq!(ui.bio, "Avant");
+    assert_eq!(ui.photo, None);
+    assert_eq!(ui.screen, Screen::EditProfile);
+    assert_eq!(report.after.bio.as_deref(), Some("Avant"));
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+}
+
+#[test]
+fn the_photo_is_the_newest_picture_and_never_goes_to_the_story() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.story_ticked = true;
+    ui.edit_profile = true;
+    let dev = device();
+    let mut say = |_: &str| {};
+    let report = {
+        let mut tt = TikTok::new(&mut ui, &dev, &app, &mut say);
+        tt.open_edit_profile(&Handle::new("pixelheist").unwrap())
+            .unwrap();
+        tt.change_profile(&profile_change(None, true, false))
+            .unwrap()
+    };
+    assert_eq!(ui.photo, Some(0));
+    assert!(!ui.to_story);
+    assert_eq!(ui.bio, "");
+    assert!(report.notes.contains(&"photo saved".to_owned()));
+}
+
+#[test]
+fn a_bio_too_long_for_tiktok_is_refused_before_anything_is_typed() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.pencil = true;
+    let dev = device();
+    let mut say = |_: &str| {};
+    let mut tt = TikTok::new(&mut ui, &dev, &app, &mut say);
+    tt.open_edit_profile(&Handle::new("pixelheist").unwrap())
+        .unwrap();
+    let long = "a".repeat(161);
+    assert!(matches!(
+        tt.change_profile(&profile_change(Some(&long), false, false)),
+        Err(Error::Invalid(_))
+    ));
 }
