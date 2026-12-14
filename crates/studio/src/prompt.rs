@@ -361,6 +361,15 @@ at most 3. Answer with JSON only: {\"cams\": [[x, y, w, h]]}, each a fraction (0
 the frame's width and height, x and y its top-left corner; {\"cams\": []} when there is \
 none.";
 
+/// Whether a camera box found across a long video really shows a camera in one clip of it: a
+/// compilation of streamers moves the camera or drops it from one moment to the next.
+pub const CAM_CHECK_SYSTEM: &str = "\
+You see the same rectangle of a video, cut out at four moments of one short clip, side by \
+side. For each picture, say whether it shows a real person filmed by a webcam (a streamer or \
+a player in their room, face visible or turned away). A piece of the game, a menu, a game \
+character, an advertising banner or a black picture is not a webcam. Answer with JSON only: \
+{\"webcam\": [true, false, true, true]}, one per picture, left to right.";
+
 /// A first look at the whole video: what it is, so every later question knows the game, its
 /// mood and what a good moment is in it (a scare in a horror game, a clutch in a shooter).
 pub const ABOUT_SYSTEM: &str = "\

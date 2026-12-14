@@ -301,6 +301,41 @@ impl Template {
         });
     }
 
+    /// The camera zones showing a box of the video (not the game, not a picture): what a clip
+    /// checks is really a camera on its own frames.
+    pub fn camera_sources(&self) -> Vec<Rect> {
+        self.zones
+            .iter()
+            .filter(|z| z.picture.is_none() && z.name != "game")
+            .filter_map(|z| z.source)
+            .collect()
+    }
+
+    /// Without the camera zones whose box is in `gone` (no camera there in this clip): the game
+    /// zone grows over the place they left, so the clip has no empty band.
+    pub fn without_cameras(&self, gone: &[Rect]) -> Template {
+        let mut t = self.clone();
+        let mut freed: Vec<Rect> = Vec::new();
+        t.zones.retain(|z| {
+            let drop = z.picture.is_none()
+                && z.name != "game"
+                && z.source.is_some_and(|s| gone.contains(&s));
+            if drop {
+                freed.push(z.at);
+            }
+            !drop
+        });
+        if let Some(game) = t.zones.iter_mut().find(|z| z.name == "game") {
+            for f in freed {
+                let (x0, y0) = (game.at[0].min(f[0]), game.at[1].min(f[1]));
+                let x1 = (game.at[0] + game.at[2]).max(f[0] + f[2]);
+                let y1 = (game.at[1] + game.at[3]).max(f[1] + f[3]);
+                game.at = [x0, y0, x1 - x0, y1 - y0];
+            }
+        }
+        t
+    }
+
     pub fn wants_cams(&self) -> bool {
         self.zones.iter().any(|z| z.auto)
     }
@@ -1511,5 +1546,40 @@ mod tests {
         let texts: Vec<&str> = shown.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(texts, ["MDR", "OMG le saut"]);
         assert!((shown[1].t - 4.0).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod camera_tests {
+    use super::{Template, Zone};
+
+    fn zone(name: &str, at: [f64; 4], source: Option<[f64; 4]>) -> Zone {
+        Zone {
+            name: name.into(),
+            at,
+            source,
+            auto: false,
+            picture: None,
+            border: None,
+            face: None,
+        }
+    }
+
+    #[test]
+    fn a_camera_missing_from_a_clip_leaves_its_place_to_the_game() {
+        let cam = [0.78, 0.12, 0.2, 0.2];
+        let t = Template {
+            zones: vec![
+                zone("cam", [0.0, 0.0, 1.0, 0.3], Some(cam)),
+                zone("game", [0.0, 0.3, 1.0, 0.7], None),
+            ],
+            ..Template::default()
+        };
+        assert_eq!(t.camera_sources(), [cam]);
+        let without = t.without_cameras(&[cam]);
+        assert_eq!(without.zones.len(), 1);
+        assert_eq!(without.zones[0].name, "game");
+        assert_eq!(without.zones[0].at, [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(t.without_cameras(&[]), t, "nothing gone: the same look");
     }
 }

@@ -242,6 +242,18 @@ pub fn parse_story(answer: &str) -> Option<Story> {
     })
 }
 
+/// The camera check's answer: whether each picture shows a webcam. None: unreadable.
+pub fn parse_webcam_seen(answer: &str) -> Option<Vec<bool>> {
+    let v = extract_json(answer)?;
+    let seen: Vec<bool> = v
+        .get("webcam")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_bool)
+        .collect();
+    (!seen.is_empty()).then_some(seen)
+}
+
 /// What the last look, from the clip's words, found about its thread.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Thread {
@@ -519,6 +531,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_camera_check_reads_one_answer_per_picture() {
+        assert_eq!(
+            super::parse_webcam_seen(r#"{"webcam": [true, false, true, true]}"#),
+            Some(vec![true, false, true, true])
+        );
+        assert_eq!(super::parse_webcam_seen("no idea"), None);
+        assert_eq!(super::parse_webcam_seen(r#"{"webcam": []}"#), None);
+    }
 
     #[test]
     fn the_thread_check_says_what_is_loose_and_how_to_tie_it() {

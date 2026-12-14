@@ -829,6 +829,167 @@ impl Studio {
         Ok(cams)
     }
 
+    /// The look for one clip: a camera found across the whole video is checked on the clip's own
+    /// frames. A compilation of streamers, a cut to a menu or an ad moves the camera or drops
+    /// it; a box of game where the face should be is worse than no camera, so a camera seen in
+    /// fewer than 3 of 4 frames of the clip is left out of it.
+    fn clip_layout(
+        &self,
+        video: &Path,
+        played: &[Segment],
+    ) -> Result<std::borrow::Cow<'_, Layout>> {
+        use std::borrow::Cow;
+        let boxes: Vec<[f64; 4]> = match (&self.layout.template, &self.layout.stream) {
+            (Some(t), _) => t.camera_sources(),
+            (None, Some(s)) => s.webcams.clone(),
+            (None, None) => Vec::new(),
+        };
+        if boxes.is_empty() || self.llm.is_none() || played.is_empty() {
+            return Ok(Cow::Borrowed(&self.layout));
+        }
+        let mut gone = Vec::new();
+        for b in &boxes {
+            if !self.camera_in_clip(video, played, *b)? {
+                gone.push(*b);
+            }
+        }
+        if gone.is_empty() {
+            return Ok(Cow::Borrowed(&self.layout));
+        }
+        // the camera may only have moved: another streamer's, somewhere else in this clip
+        let mut moved = Vec::new();
+        for c in self.clip_cams(video, played)? {
+            if !boxes.contains(&c) && self.camera_in_clip(video, played, c)? {
+                moved.push(c);
+            }
+        }
+        let mut layout = self.layout.clone();
+        if let Some(t) = &self.layout.template {
+            let mut t = t.clone();
+            let mut still_gone = Vec::new();
+            let mut found = moved.iter();
+            for g in &gone {
+                match found.next() {
+                    Some(m) => {
+                        for z in t.zones.iter_mut().filter(|z| z.source == Some(*g)) {
+                            z.source = Some(*m);
+                            z.face = None;
+                        }
+                    }
+                    None => still_gone.push(*g),
+                }
+            }
+            layout.template = Some(t.without_cameras(&still_gone));
+        } else if let Some(s) = &self.layout.stream {
+            let mut kept: Vec<[f64; 4]> = s
+                .webcams
+                .iter()
+                .copied()
+                .filter(|w| !gone.contains(w))
+                .collect();
+            kept.extend(moved);
+            kept.truncate(crate::render::MOST_CAMS);
+            layout.stream = if kept.is_empty() {
+                None
+            } else {
+                Some(crate::render::Stream {
+                    webcams: kept,
+                    ..s.clone()
+                })
+            };
+        }
+        Ok(Cow::Owned(layout))
+    }
+
+    /// The cameras in one clip's own frames (four of them), when the one found across the video
+    /// isn't there. Kept in `<video>.clipcams.json`.
+    fn clip_cams(&self, video: &Path, played: &[Segment]) -> Result<Vec<[f64; 4]>> {
+        let Some(llm) = self.llm.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let times = spread(played, &[0.12, 0.37, 0.62, 0.87]);
+        let key = format!(
+            "{:.1}-{:.1}",
+            times.first().copied().unwrap_or(0.0),
+            times.last().copied().unwrap_or(0.0)
+        );
+        let kept = video.with_extension("clipcams.json");
+        let mut known: std::collections::BTreeMap<String, Vec<[f64; 4]>> =
+            fs::read_to_string(&kept)
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default();
+        if let Some(c) = known.get(&key) {
+            return Ok(c.clone());
+        }
+        let mut parts = Vec::new();
+        for (i, t) in times.iter().enumerate() {
+            let out = self.media.work_file(&format!("clipcams{i}.png"))?;
+            self.media.frame(video, *t, &out)?;
+            parts.push(Part::Png(fs::read(&out).map_err(|e| Error::read(&out, e))?));
+        }
+        parts.push(Part::Text(
+            "Four frames of one short clip, in order. Where are the camera overlays?".into(),
+        ));
+        let cams = parse_cams(&llm.ask(prompt::CAMS_SYSTEM, &parts)?);
+        known.insert(key, cams.clone());
+        if let Ok(text) = serde_json::to_string(&known) {
+            fs::write(&kept, text).map_err(|e| Error::write(&kept, e))?;
+        }
+        Ok(cams)
+    }
+
+    /// Whether the box shows a real webcam in this clip: the LLM sees it at four moments of it.
+    /// Kept in `<video>.camcheck.json`; no answer: yes, as before.
+    fn camera_in_clip(&self, video: &Path, played: &[Segment], b: [f64; 4]) -> Result<bool> {
+        let Some(llm) = self.llm.as_ref() else {
+            return Ok(true);
+        };
+        let first = played.iter().map(|s| s.start).fold(f64::MAX, f64::min);
+        let last = played.iter().map(|s| s.end).fold(0.0, f64::max);
+        let key = format!(
+            "{:.4},{:.4},{:.4},{:.4}@{first:.1}-{last:.1}",
+            b[0], b[1], b[2], b[3]
+        );
+        let kept = video.with_extension("camcheck.json");
+        let mut known: std::collections::BTreeMap<String, bool> = fs::read_to_string(&kept)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        if let Some(seen) = known.get(&key) {
+            return Ok(*seen);
+        }
+        let times = spread(played, &[0.12, 0.37, 0.62, 0.87]);
+        let size = self.media.size(video)?;
+        let (bw, bh) = (b[2] * f64::from(size.0), b[3] * f64::from(size.1));
+        let tile_h = ((320.0 * bh / bw.max(1.0)) as u32).clamp(100, 560) / 2 * 2;
+        let sheet = self.media.work_file("camcheck.png")?;
+        if self
+            .media
+            .grid_of(video, &times, Some(b), 4, 320, tile_h, &sheet)
+            .is_err()
+        {
+            return Ok(true);
+        }
+        let png = fs::read(&sheet).map_err(|e| Error::read(&sheet, e))?;
+        let answer = llm.ask(
+            prompt::CAM_CHECK_SYSTEM,
+            &[
+                Part::Png(png),
+                Part::Text("Four moments of the clip, left to right.".into()),
+            ],
+        )?;
+        let seen = moment::parse_webcam_seen(&answer).is_none_or(|v| {
+            let yes = v.iter().filter(|s| **s).count();
+            yes * 4 >= v.len() * 3
+        });
+        known.insert(key, seen);
+        if let Ok(text) = serde_json::to_string(&known) {
+            fs::write(&kept, text).map_err(|e| Error::write(&kept, e))?;
+        }
+        Ok(seen)
+    }
+
     /// Each camera box moved onto the overlay's own edges, a few pixels off as found or drawn:
     /// else a sliver of the game shows beside the face. Read on five frames across the video,
     /// kept in `<video>.edges.json`. A box with no clear edge stays as it was.
@@ -1013,8 +1174,9 @@ impl Studio {
             }
             played.insert(0, *t);
         }
+        let layout = self.clip_layout(video, &played)?;
         self.media
-            .render(video, &played, &words, &m.hook, &self.layout, &beats, out)?;
+            .render(video, &played, &words, &m.hook, &layout, &beats, out)?;
         let seconds = self.media.duration(out)?;
         Ok(Made {
             file: out.to_path_buf(),
@@ -1107,6 +1269,24 @@ fn parse_face(answer: &str) -> Option<[f64; 2]> {
     let p = v.get("face")?.as_array()?;
     let (x, y) = (p.first()?.as_f64()?, p.get(1)?.as_f64()?);
     ((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)).then_some([x, y])
+}
+
+/// Times of the video at these fractions of what the clip plays, its parts end to end.
+fn spread(played: &[Segment], fractions: &[f64]) -> Vec<f64> {
+    let total: f64 = played.iter().map(|s| s.end - s.start).sum();
+    let mut times = Vec::new();
+    for f in fractions {
+        let mut left = total * f;
+        for s in played {
+            let len = s.end - s.start;
+            if left <= len {
+                times.push(s.start + left);
+                break;
+            }
+            left -= len;
+        }
+    }
+    times
 }
 
 pub fn parse_cams(answer: &str) -> Vec<[f64; 4]> {

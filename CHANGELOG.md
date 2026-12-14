@@ -3,6 +3,15 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.15.0 (2026-12-14)
+
+- The camera is checked on each clip's own frames. A camera found across a long video (asked
+  once, on four frames of it) was put on every clip; in a compilation of streamers, or after a
+  cut to an ad or a menu, the top of the clip showed a box of game instead of a face. Now the
+  LLM looks at that box at four moments of the clip: seen in fewer than 3, the clip looks for
+  the camera where it moved (another streamer's), or is made without one, the game taking its
+  place. Kept in `<video>.camcheck.json` and `<video>.clipcams.json`.
+
 ## 0.14.1 (2026-12-13)
 
 - Whisper no longer fills minutes with the same line: whisper-server is asked to try again
