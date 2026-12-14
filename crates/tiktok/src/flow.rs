@@ -504,7 +504,8 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         let middle = r.y + r.height / 2;
         for v in self.ui.find_all(&sel(&self.app.profile.row_value), None)? {
             let vr = self.ui.rect(&v)?;
-            if vr.x > r.right() && vr.y <= middle && middle <= vr.bottom() {
+            // the value's box starts where the word's ends
+            if vr.x >= r.right() - 4 && vr.y <= middle && middle <= vr.bottom() {
                 return Ok(Some(self.ui.text(&v)?.trim().to_owned()));
             }
         }
@@ -579,6 +580,10 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             return Err(Error::App("no Save on the bio's screen".into()));
         };
         self.tap(&b)?;
+        // Cancel after typing asks "Save bio?" first
+        if draft && let Some(discard) = self.find1(&p.bio_discard, t.field)? {
+            self.tap(&discard)?;
+        }
         if self.find1(&p.username_row, t.launch)?.is_none() {
             return Err(Error::App(
                 "the bio's screen didn't close: look at the phone".into(),
@@ -668,7 +673,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             let middle = r.y + r.height / 2;
             for v in self.ui.find_all(&sel(&p.row_value), None)? {
                 let vr = self.ui.rect(&v)?;
-                if vr.x > r.right() && vr.y <= middle && middle <= vr.bottom() {
+                if vr.x >= r.right() - 4 && vr.y <= middle && middle <= vr.bottom() {
                     let text = label_handle(&format!(
                         "@{}",
                         self.ui.text(&v)?.trim().trim_start_matches('@')

@@ -24,6 +24,7 @@ pub struct Profile {
     pub bio_field: String,
     pub bio_save: String,
     pub bio_cancel: String,
+    pub bio_discard: String,
     pub bio_max: usize,
     pub change_photo: String,
     pub upload_photo: String,

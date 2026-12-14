@@ -38,6 +38,8 @@ bio_empty = "Write a short description"
 bio_field = 'new UiSelector().className("android.widget.EditText")'
 bio_save = 'new UiSelector().className("android.widget.Button").text("Save")'
 bio_cancel = 'new UiSelector().className("android.widget.Button").text("Cancel")'
+# Cancel once something was typed asks "Save bio?": this leaves without saving.
+bio_discard = 'new UiSelector().className("android.widget.Button").textStartsWith("Don")'
 bio_max = 160
 # "Change photo", then "Upload photo" opens the same picker as a post (one photo only), then
 # "Crop" with Cancel and Save, and a box to post the photo to the Story too: left unticked.
