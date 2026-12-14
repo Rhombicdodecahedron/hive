@@ -127,12 +127,22 @@ enum Command {
         #[arg(long)]
         phone: Option<Serial>,
     },
-    /// The account's name and bio, as "Edit profile" shows them.
+    /// The account's name and bio as "Edit profile" shows them; with --bio or --photo, change
+    /// them.
     Profile {
         account: Handle,
         #[arg(long)]
         phone: Option<Serial>,
-        /// Leave the phone on "Edit profile" (to read its screen with `hive screen --xml`).
+        /// The new bio (up to 160 characters; "" empties it).
+        #[arg(long)]
+        bio: Option<String>,
+        /// The new profile photo (jpg, png or webp).
+        #[arg(long)]
+        photo: Option<PathBuf>,
+        /// Every step but Save: the changes are typed and picked, then cancelled.
+        #[arg(long)]
+        draft: bool,
+        /// Only reading: leave the phone on "Edit profile" (to read it with `hive screen --xml`).
         #[arg(long)]
         stay: bool,
     },
@@ -408,12 +418,27 @@ fn run(cli: Cli) -> Result<()> {
         Command::Profile {
             account,
             phone,
+            bio,
+            photo,
+            draft,
             stay,
         } => {
             let hive = Hive::open()?;
             let mut say = |s: &str| eprintln!("{s}");
-            let seen = hive.profile(&account, phone.as_ref(), stay, &mut say)?;
-            println!("{}", serde_json::to_string_pretty(&seen)?);
+            if bio.is_none() && photo.is_none() {
+                let seen = hive.profile(&account, phone.as_ref(), stay, &mut say)?;
+                println!("{}", serde_json::to_string_pretty(&seen)?);
+            } else {
+                let report = hive.change_profile(
+                    &account,
+                    phone.as_ref(),
+                    bio,
+                    photo.as_deref(),
+                    draft,
+                    &mut say,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
         }
         Command::SignIn { email, phone } => {
             let hive = Hive::open()?;

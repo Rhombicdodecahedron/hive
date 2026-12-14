@@ -59,6 +59,31 @@ pub struct ProfileSeen {
     pub bio: Option<String>,
 }
 
+/// What to change on the account's profile: the photo is the newest picture in the gallery.
+#[derive(Debug, Clone, Default)]
+pub struct ProfileChange {
+    pub bio: Option<String>,
+    pub photo: bool,
+    pub draft: bool,
+}
+
+/// What "Edit profile" showed before and after, and how it went.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct ProfileReport {
+    pub before: ProfileSeen,
+    pub after: ProfileSeen,
+    pub notes: Vec<String>,
+    pub problems: Vec<String>,
+}
+
+/// The bio as "Edit profile" shows it may be cut short ("…") or have its lines joined.
+fn same_bio(want: &str, shown: &str) -> bool {
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (want, shown) = (squash(want), squash(shown));
+    let shown = shown.trim_end_matches(['…', '.']).trim_end();
+    !shown.is_empty() && want.starts_with(shown) || want.is_empty() && shown.is_empty()
+}
+
 /// What one of the account's own videos shows under it and beside it.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct OwnPost {
@@ -424,16 +449,50 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
 
     /// "Edit profile" opened on `handle`'s profile.
     pub fn open_edit_profile(&mut self, handle: &Handle) -> Result<()> {
-        let (t, p) = (self.app.timeouts.clone(), self.app.profile.clone());
         self.open_on(handle)?;
-        let Some(edit) = self.find1(&p.edit_profile, t.launch)? else {
-            return Err(Error::App("no \"Edit profile\" on the profile".into()));
-        };
-        self.tap(&edit)?;
-        if self.find1(&p.username_row, t.launch)?.is_none() {
+        if !self.tap_edit_profile()? {
+            return Err(Error::App(
+                "couldn't find how to open \"Edit profile\" on the profile (the pencil, top left)"
+                    .into(),
+            ));
+        }
+        if self
+            .find1(&self.app.profile.username_row.clone(), self.app.timeouts.launch)?
+            .is_none()
+        {
             return Err(Error::App("\"Edit profile\" didn't open".into()));
         }
         Ok(())
+    }
+
+    /// From the profile: the "Edit profile" button, or the pencil above the account's name.
+    fn tap_edit_profile(&mut self) -> Result<bool> {
+        let (t, p) = (self.app.timeouts.clone(), self.app.profile.clone());
+        if let Some(edit) = self.find1(&p.edit_profile, 0.0)? {
+            self.tap(&edit)?;
+            return Ok(true);
+        }
+        let Some(label) = self.find1(&p.account_label, t.field)? else {
+            return Ok(false);
+        };
+        let top = self.ui.rect(&label)?.y;
+        let (w, _) = self.ui.screen_size()?;
+        let mut best: Option<(ElementId, i32)> = None;
+        for e in self.ui.find_all(&sel(&p.edit_pencil), None)? {
+            let r = self.ui.rect(&e)?;
+            // above the name and the "@handle", in the left quarter: not a picture of the grid
+            if r.bottom() < top - 60 && r.right() < w / 4 && best.as_ref().is_none_or(|(_, x)| r.x < *x)
+            {
+                best = Some((e, r.x));
+            }
+        }
+        match best {
+            Some((pencil, _)) => {
+                self.tap(&pencil)?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
     }
 
     /// What "Edit profile" shows beside a row's word (`Name`, `Bio`): the value right of it.
@@ -455,19 +514,154 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     /// The name and bio "Edit profile" shows.
     pub fn read_edit_profile(&mut self) -> Result<ProfileSeen> {
         let p = self.app.profile.clone();
+        let bio = self
+            .row_text(&p.bio_row)?
+            .map(|b| if b.starts_with(&p.bio_empty) { String::new() } else { b });
         Ok(ProfileSeen {
             name: self.row_text(&p.name_row)?,
-            bio: self.row_text(&p.bio_row)?,
+            bio,
         })
+    }
+
+    /// Change the bio and the photo (the newest picture in the gallery) from "Edit profile",
+    /// already open. A draft does every step but the Save taps.
+    pub fn change_profile(&mut self, change: &ProfileChange) -> Result<ProfileReport> {
+        let p = self.app.profile.clone();
+        let mut report = ProfileReport {
+            before: self.read_edit_profile()?,
+            ..Default::default()
+        };
+        if let Some(bio) = &change.bio {
+            let bio = bio.trim();
+            if bio.chars().count() > p.bio_max {
+                return Err(Error::Invalid(format!(
+                    "a bio holds at most {} characters, this one has {}",
+                    p.bio_max,
+                    bio.chars().count()
+                )));
+            }
+            if report.before.bio.as_deref() == Some(bio) {
+                report.notes.push("the bio was already that".into());
+            } else {
+                self.change_bio(bio, change.draft, &mut report)?;
+            }
+        }
+        if change.photo {
+            self.change_photo(change.draft, &mut report)?;
+        }
+        report.after = self.read_edit_profile()?;
+        if let (Some(want), false) = (&change.bio, change.draft) {
+            let shown = report.after.bio.clone().unwrap_or_default();
+            if !same_bio(want.trim(), &shown) {
+                report.problems.push(format!(
+                    "the bio shows \"{shown}\" after Save: check the profile"
+                ));
+            }
+        }
+        Ok(report)
+    }
+
+    fn change_bio(&mut self, bio: &str, draft: bool, report: &mut ProfileReport) -> Result<()> {
+        let (t, p) = (self.app.timeouts.clone(), self.app.profile.clone());
+        let Some(row) = self.find1(&p.bio_row, t.field)? else {
+            return Err(Error::App("no Bio row in \"Edit profile\"".into()));
+        };
+        (self.say)("writing the bio");
+        self.tap(&row)?;
+        let Some(field) = self.find1(&p.bio_field, t.launch)? else {
+            return Err(Error::App("the bio's box didn't open".into()));
+        };
+        self.tap(&field)?;
+        self.ui.set_text(&field, bio)?;
+        let button = if draft { &p.bio_cancel } else { &p.bio_save };
+        let Some(b) = self.find1(button, t.field)? else {
+            self.back()?;
+            return Err(Error::App("no Save on the bio's screen".into()));
+        };
+        self.tap(&b)?;
+        if self.find1(&p.username_row, t.launch)?.is_none() {
+            return Err(Error::App(
+                "the bio's screen didn't close: look at the phone".into(),
+            ));
+        }
+        report.notes.push(if draft {
+            "draft: the bio was typed, then Cancel".into()
+        } else {
+            "bio saved".into()
+        });
+        Ok(())
+    }
+
+    fn change_photo(&mut self, draft: bool, report: &mut ProfileReport) -> Result<()> {
+        let (t, p) = (self.app.timeouts.clone(), self.app.profile.clone());
+        let Some(change) = self.find1(&p.change_photo, t.field)? else {
+            return Err(Error::App("no \"Change photo\" in \"Edit profile\"".into()));
+        };
+        (self.say)("changing the photo");
+        self.tap(&change)?;
+        let Some(upload) = self.find1(&p.upload_photo, t.field)? else {
+            self.back()?;
+            return Err(Error::App("no \"Upload photo\" under \"Change photo\"".into()));
+        };
+        self.tap(&upload)?;
+        let (grid, boxes) = self.cell_boxes(1)?;
+        if let Some(problem) = self.select_cells(1, grid, &boxes)? {
+            report.problems.push(problem);
+            return Ok(());
+        }
+        let Some(next) = self.find1(&self.app.picker.next.clone(), t.field)? else {
+            report
+                .problems
+                .push("the picker's Next wasn't there: pick the photo yourself".into());
+            return Ok(());
+        };
+        self.tap(&next)?;
+        if self.find1(&p.crop_screen, t.editor)?.is_none() {
+            return Err(Error::App("the photo's Crop screen didn't open".into()));
+        }
+        // the photo goes to the profile only, never to the Story as well
+        if let Some(ticked) = self.find1(&p.crop_story_ticked, 0.0)? {
+            self.tap(&ticked)?;
+            if self.find1(&p.crop_story_ticked, 0.0)?.is_some() {
+                report.problems.push(
+                    "\"Post this photo to Story\" stayed ticked: nothing was saved, finish it yourself"
+                        .into(),
+                );
+                return Ok(());
+            }
+        }
+        let button = if draft { &p.crop_cancel } else { &p.crop_save };
+        let Some(b) = self.find1(button, t.field)? else {
+            report
+                .problems
+                .push("no Save under the photo's Crop: finish it yourself".into());
+            return Ok(());
+        };
+        self.tap(&b)?;
+        if !draft && !self.gone(&p.crop_screen, t.posted)? {
+            report
+                .problems
+                .push("the photo's Crop screen stayed after Save: check the phone".into());
+            return Ok(());
+        }
+        if self.find1(&p.username_row, t.launch)?.is_none() {
+            // the picker stays open under a cancelled Crop
+            self.back()?;
+        }
+        report.notes.push(if draft {
+            "draft: the photo was picked and cropped, then Cancel".into()
+        } else {
+            "photo saved".into()
+        });
+        Ok(())
     }
 
     /// The handle beside "Username" in "Edit profile", then back to the profile.
     fn handle_in_edit_profile(&mut self) -> Result<Option<String>> {
         let (t, p) = (self.app.timeouts.clone(), self.app.profile.clone());
-        let Some(edit) = self.find1(&p.edit_profile, t.field)? else {
+        if !self.tap_edit_profile()? {
             return Ok(None);
-        };
-        self.tap(&edit)?;
+        }
         let mut found = None;
         if let Some(row) = self.find1(&p.username_row, t.launch)? {
             let r = self.ui.rect(&row)?;
@@ -1738,6 +1932,11 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             }
         }
         Ok(report)
+    }
+
+    /// The phone TikTok runs on.
+    pub fn device(&self) -> &D {
+        self.dev
     }
 
     /// The screen's elements as XML, for fixing a selector.
