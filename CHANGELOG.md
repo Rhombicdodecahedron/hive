@@ -3,6 +3,11 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.16.1 (2026-12-14)
+
+- The bio is read once "Edit profile" stops changing: it opens on the bio the app kept, which
+  may be an old one, and shows the real one a moment later.
+
 ## 0.16.0 (2026-12-14)
 
 - `hive profile @account --bio "…" --photo face.jpg` and `POST /api/accounts/{account}/profile`

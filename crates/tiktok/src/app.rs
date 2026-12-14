@@ -164,6 +164,7 @@ pub struct Timeouts {
     /// A screen reader stays on that long for the analysis to declare its words.
     #[serde(default = "reveal_wait")]
     pub reveal: f64,
+    pub profile: f64,
 }
 
 fn reveal_wait() -> f64 {

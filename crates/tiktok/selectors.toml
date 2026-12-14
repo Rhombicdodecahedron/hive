@@ -188,6 +188,7 @@ code = 30.0       # TikTok mails a code and asks for it, or takes the code it wa
 video = 10.0      # a video opens from the profile, the next one shows after a swipe
 insights = 6.0    # a video's analysis draws its numbers (nothing in its XML to wait for)
 reveal = 5.0      # a screen reader on, for the analysis to declare its words (twice that on a retry)
+profile = 1.5     # between two reads of "Edit profile": it opens on an old bio, then corrects it
 
 [pauses]  # milliseconds between two steps, picked at random: a person isn't a metronome
 min = 500

@@ -106,6 +106,8 @@ struct FakeTikTok {
     story_ticked: bool,
     photo: Option<usize>,
     to_story: bool,
+    /// "Edit profile" opens on an old bio for that many reads, then shows the real one.
+    stale_bio: Option<(String, usize)>,
 }
 
 impl FakeTikTok {
@@ -157,6 +159,7 @@ impl FakeTikTok {
             story_ticked: false,
             photo: None,
             to_story: false,
+            stale_bio: None,
         }
     }
 
@@ -368,6 +371,11 @@ impl Ui for FakeTikTok {
             "name_row" => "Name".into(),
             "name_val" => "Alex".into(),
             "bio_row" => "Bio".into(),
+            "bio_val" if self.stale_bio.as_ref().is_some_and(|(_, n)| *n > 0) => {
+                let (old, n) = self.stale_bio.as_mut().unwrap();
+                *n -= 1;
+                old.clone()
+            }
             "bio_val" if self.bio.is_empty() => {
                 "Write a short description about who you are or what you do".into()
             }
@@ -793,6 +801,7 @@ fn quick_app() -> App {
         t.launch, t.switch, t.gallery, t.editor, t.field, t.sound, t.posted, t.code, t.video,
     ) = (0.5, 0.5, 0.5, 0.5, 0.3, 0.3, 0.5, 0.5, 0.4);
     t.insights = 0.0;
+    t.profile = 0.0;
     app
 }
 
@@ -1421,4 +1430,18 @@ fn a_bio_too_long_for_tiktok_is_refused_before_anything_is_typed() {
         tt.change_profile(&profile_change(Some(&long), false, false)),
         Err(Error::Invalid(_))
     ));
+}
+
+#[test]
+fn an_old_bio_shown_for_a_moment_is_not_taken_for_the_real_one() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.pencil = true;
+    ui.stale_bio = Some(("une vieille bio".into(), 1));
+    let dev = device();
+    let mut say = |_: &str| {};
+    let mut tt = TikTok::new(&mut ui, &dev, &app, &mut say);
+    tt.open_edit_profile(&Handle::new("pixelheist").unwrap())
+        .unwrap();
+    assert_eq!(tt.read_edit_profile().unwrap().bio.as_deref(), Some(""));
 }

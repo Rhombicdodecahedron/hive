@@ -517,8 +517,22 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         Ok(None)
     }
 
-    /// The name and bio "Edit profile" shows.
+    /// The name and bio "Edit profile" shows, once they stay the same: it opens on what the app
+    /// kept, which may be an old bio, and corrects it a moment later.
     pub fn read_edit_profile(&mut self) -> Result<ProfileSeen> {
+        let mut seen = self.read_edit_profile_once()?;
+        for _ in 0..3 {
+            thread::sleep(App::secs(self.app.timeouts.profile));
+            let again = self.read_edit_profile_once()?;
+            if again == seen {
+                break;
+            }
+            seen = again;
+        }
+        Ok(seen)
+    }
+
+    fn read_edit_profile_once(&mut self) -> Result<ProfileSeen> {
         let p = self.app.profile.clone();
         let bio = self.row_text(&p.bio_row)?.map(|b| {
             if b.starts_with(&p.bio_empty) {
