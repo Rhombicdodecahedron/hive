@@ -55,6 +55,13 @@ pub enum ClipsAction {
         /// Make dark moments too (a horror game): nothing is left out for being dark.
         #[arg(long)]
         keep_dark: bool,
+        /// Don't write the clip's punch line big when it is said (studio.punchline = false).
+        #[arg(long)]
+        no_punchline: bool,
+        /// Also make up to this many stories told over two clips ("…-part1", "…-part2"): part 1
+        /// stops right before the outcome, part 2 shows it (studio.teasers).
+        #[arg(long)]
+        teasers: Option<usize>,
         /// A stream's clips: the Twitch channel, named at the start and to follow at the end
         /// (with its camera from --webcam or --cams).
         #[arg(long)]
@@ -159,6 +166,7 @@ fn default_out(video: &Path) -> PathBuf {
 fn moment_from(segments: &str, hook: &str, caption: &str) -> Result<Moment> {
     Ok(Moment {
         tease: None,
+        punch: None,
         segments: parse_segments(segments)?,
         hook: hook.trim().to_owned(),
         caption: caption.trim().to_owned(),
@@ -269,6 +277,8 @@ pub fn run(action: ClipsAction) -> Result<()> {
             count,
             no_review,
             keep_dark,
+            no_punchline,
+            teasers,
             stream,
             webcam,
             cams,
@@ -302,6 +312,10 @@ pub fn run(action: ClipsAction) -> Result<()> {
             }
             opts.review &= !no_review;
             opts.keep_dark |= keep_dark;
+            opts.punchline &= !no_punchline;
+            if let Some(t) = teasers {
+                opts.teasers = t;
+            }
             let made = studio.auto(&video, &out, &opts, &say)?;
             println!("{} clips in {}", made.len(), out.display());
             for m in &made {

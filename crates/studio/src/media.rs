@@ -425,6 +425,7 @@ impl Media {
         hook: &str,
         layout: &Layout,
         beats: &[crate::template::Beat],
+        punch: Option<&render::PunchShown>,
         out: &Path,
     ) -> Result<()> {
         if segments.is_empty() {
@@ -454,7 +455,16 @@ impl Media {
             hook_files.push(p);
         }
         let ass = work.join("captions.ass");
-        let events = render::captions(words, segments, layout);
+        let mut events = render::captions_of(
+            render::caption_steps(words, segments, layout)
+                .into_iter()
+                .filter(|s| punch.is_none_or(|p| !p.hides(s)))
+                .collect(),
+            layout,
+        );
+        if let Some(p) = punch {
+            events.push(render::punch_event(p, layout, "Cap"));
+        }
         let subs = if events.is_empty() {
             None
         } else {
@@ -492,9 +502,28 @@ impl Media {
                 } else {
                     Vec::new()
                 };
-                let steps = render::caption_steps(words, segments, layout);
+                let steps: Vec<render::Step> = render::caption_steps(words, segments, layout)
+                    .into_iter()
+                    .filter(|s| punch.is_none_or(|p| !p.hides(s)))
+                    .collect();
                 let styled = work.join("template.ass");
-                let subs = match crate::template::ass(t, layout, &steps, &chat) {
+                let text = match (crate::template::ass(t, layout, &steps, &chat), punch) {
+                    (Some(mut text), Some(p)) => {
+                        let style = render::first_style(&text).unwrap_or("Cap").to_owned();
+                        if !text.ends_with('\n') {
+                            text.push('\n');
+                        }
+                        text.push_str(&render::punch_event(p, layout, &style));
+                        text.push('\n');
+                        Some(text)
+                    }
+                    (None, Some(p)) => Some(render::ass_file(
+                        &[render::punch_event(p, layout, "Cap")],
+                        layout,
+                    )),
+                    (text, None) => text,
+                };
+                let subs = match text {
                     Some(text) => {
                         fs::write(&styled, text).map_err(|e| Error::write(&styled, e))?;
                         Some(styled.as_path())

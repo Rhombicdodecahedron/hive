@@ -223,6 +223,17 @@ said, and the subtitles run ahead of the voice; aligned times keep them on it. W
 `whisper_model` to a ggml model file for `whisper-cli`. A video that already has its
 `<name>.words.json` next to it (`[{"w", "s", "e"}]`) isn't transcribed again.
 
+Each clip's punch line (the line people would quote: the punchline, the cry, the verdict) is
+written big over the game as it is said, popping in, the captions it repeats hidden meanwhile;
+`punchline = false` (or `--no-punchline`) leaves only the captions. `teasers = 2` (or
+`--teasers 2`) also makes up to two stories told over two clips, `NN-story-part1.mp4` and
+`NN-story-part2.mp4`: part 1 builds the stakes and stops right before the outcome, part 2
+replays its last seconds and shows it. Clipdeck posts part 2 only after part 1.
+
+On a stream, the chat's reactions reach the LLM as people writing (one spammer isn't the
+chat), how far above the usual of that hour, and what kind of reaction it was (laughing,
+shock, hype, asking for a clip), read from French and English words and emotes.
+
 A stream's clips (`--stream skeesox --webcam 0.7,0,0.3,0.3`) put the streamer's webcam on
 top, cut from where it sits in the video, the game under it, the channel's address sliding in
 for the first seconds and a two-second card to follow it at the end; never a face or a

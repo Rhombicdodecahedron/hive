@@ -17,10 +17,13 @@ that shows on screen: a habit that no longer works, something bigger, something 
 3. A secret or easter egg only when it is found in the clip. Never a teaser (\"to be \
 continued\", \"part 1\" cut before the payoff).
 
-For a stream, lines marked [chat] say how its viewers reacted live: a burst of messages, \
-laughs (\"mdr\", \"kekw\", \"lul\", 😂) or shock (\"wtf\", \"omg\") right after something \
-happened marks a moment they lived. Prefer those moments when what is said and shown \
-backs it up; never cut the chat line itself into a clip's times.
+For a stream, lines marked [chat] say how its viewers reacted live: how many people wrote in \
+those 10 seconds, how many times more than usual at that point of the stream, the kind of \
+reaction most of them had (laughing, shock, hype, asking for a clip…) and the words they \
+typed most. The chat writes a few seconds after what it reacts to: the moment is just \
+before the line. The higher above the usual, the more they lived it; \"asking for a clip\" \
+is the viewers picking the moment themselves. Prefer those moments when what is said and \
+shown backs it up; never cut the chat line itself into a clip's times.
 
 What doesn't work: long explanations or opinions, tutorials, menus, maps, inventories, \
 loading screens, night scenes where little can be seen, and anything that needs the rest of \
@@ -81,8 +84,8 @@ the chat, or the chat calling something before it happens; a squabble or trash t
 players; a strange or absurd thing happening in the game. What they react to is always inside the \
 clip, before the reaction: \"c'est incroyable ce que je viens de voir\" without what they \
 saw is a loose thread that loses the viewer. Lines marked [chat] are where the \
-viewers reacted live (a burst of messages, laughs like \"mdr\", \"kekw\", shock like \"wtf\"): \
-prefer those moments when what is said backs them up.
+viewers reacted live, a few seconds after the moment (how many people, how far above the \
+usual, the kind of reaction): prefer those moments when what is said backs them up.
 
 Leave out: long quiet play, menus and loading screens, talk about the stream itself \
 (schedule, subs, giveaways, the setup) unless it is funny on its own, and any moment whose \
@@ -143,11 +146,17 @@ Place the edit's effects from what the frames show (see below): when the streame
 the camera or reacts, a \"face\"; on the game's peak, a \"zoom\"; on a jump scare, a \
 \"scare\". Times are those of the video.
 
+Name the punch line: the few words said in the clip that make it (the punchline, the cry, \
+the verdict, the confession, the line people would quote), as they are said, at most 8 \
+words, and the second they start. It is written big on screen as it is said, so pick a \
+line that lands on its own; null when no line stands out (a clip that is all action).
+
 Answer with JSON only:
 {\"keep\": true|false, \"segments\": [[\"mm:ss.s\", \"mm:ss.s\"]], \"hook\": \"…\", \
 \"open_on_peak\": true|false, \
 \"effects\": [{\"kind\": \"zoom|face|cam|scare\", \"at\": \"mm:ss.s\", \"until\": \"mm:ss.s\", \"size\": 0.35-0.95}], \
 \"beats\": {\"setup\": \"mm:ss.s\", \"payoff\": \"mm:ss.s\", \"reaction_end\": \"mm:ss.s\"}, \
+\"punch\": {\"at\": \"mm:ss.s\", \"text\": \"…\"} or null, \
 \"scores\": {\"hook\": 0-10, \"story\": 0-10, \"emotion\": 0-10, \"alone\": 0-10}, \
 \"why\": \"one sentence: the story, or why it is dropped\"}
 Times are those of the video, as in the transcript and on the frames. The hook is the line \
@@ -414,6 +423,51 @@ pub fn review_user(m: &Moment) -> String {
             &m.why
         },
         m.segments_text()
+    )
+}
+
+/// Two-part teasers: the first part stops right before the outcome, the second opens on a few
+/// seconds of the first and shows it. Asked for only when the run wants some (`teasers`).
+pub const TEASER_SYSTEM: &str = "\
+You are the editor of a TikTok page. You read the transcript of a long video (each line starts \
+with its time) and find stories that hold over two short vertical clips posted one after the \
+other: part 1 makes people need to know how it ends, part 2 shows it.
+
+A good teaser story has real stakes and an outcome people can't guess: a chase or an escape, \
+a bet or a plan that may fail, a fight, a mystery or a door about to open, a risky move, a \
+question the streamer can't answer yet. The outcome must be seen or heard in the video, \
+right after (within a minute): no story whose end is off the video.
+
+Part 1 starts on the first second of the setup (what they try, fear or bet on) and builds \
+the tension. It ends on the cliffhanger: the last instant before the outcome shows, the \
+door opening, the shot fired, the result coming, never in the middle of a word. Part 2 \
+starts 3 to 5 seconds before the cliffhanger (the viewer of part 1 recognises where they \
+left), shows the outcome and ends once the reaction has played out. Each part tells \
+something on its own: part 1 is never only waiting, part 2 is never only the reaction.
+
+Hooks, in the video's language, under 60 characters, no emoji: part 1's names the stakes \
+without giving the outcome (\"Il tente de semer 6 étoiles en moto…\"); part 2's starts \
+with \"Partie 2 :\" and names the outcome's question, not its answer. The caption, in the \
+video's language, ends with 3 to 5 hashtags; it says part 2 follows.
+
+Answer with JSON only, a list, the best first (an empty list when no story holds over two \
+clips):
+[{\"part1\": [[\"mm:ss.s\", \"mm:ss.s\"]], \"part2\": [[\"mm:ss.s\", \"mm:ss.s\"]], \
+\"hook1\": \"…\", \"hook2\": \"…\", \"caption\": \"…\", \"why\": \"one sentence: the \
+stakes and the outcome\", \"score\": 1-10}]
+Up to 2 parts each, in order. Times are those of the transcript.";
+
+pub fn teaser_user(
+    title: &str,
+    transcript: &str,
+    count: usize,
+    taken: &str,
+    min: f64,
+    max: f64,
+) -> String {
+    format!(
+        "Video: {title}\nFind up to {count} two-part stories. Each part lasts {min:.0} to \
+         {max:.0} seconds.\n{taken}\nTranscript:\n{transcript}"
     )
 }
 

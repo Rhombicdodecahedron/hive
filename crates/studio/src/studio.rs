@@ -35,6 +35,10 @@ pub struct Options {
     /// Make dark moments too (a horror game): no frame is judged too dark, by the brightness or
     /// by the LLM.
     pub keep_dark: bool,
+    /// The clip's punch line written big when it is said.
+    pub punchline: bool,
+    /// Stories told over two clips ("…-part1", "…-part2"), on top of the others; 0: none.
+    pub teasers: usize,
 }
 
 impl Default for Options {
@@ -48,6 +52,8 @@ impl Default for Options {
             rules: String::new(),
             review: true,
             keep_dark: false,
+            punchline: true,
+            teasers: 0,
         }
     }
 }
@@ -509,6 +515,80 @@ impl Studio {
         Ok(out)
     }
 
+    /// Stories told over two clips, away from the moments already made: the LLM reads the
+    /// transcript for stakes with an outcome right after, each part cut to the wanted length.
+    pub fn teasers(
+        &self,
+        video: &Path,
+        notes: &Notes,
+        opts: &Options,
+        taken: &[Moment],
+        say: &dyn Fn(&str),
+    ) -> Result<Vec<(Moment, Moment)>> {
+        let Some(llm) = self.llm.as_ref() else {
+            return Ok(vec![]);
+        };
+        let duration = self.media.duration(video)?;
+        let title = Self::title(video);
+        let used = if taken.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "Already clipped, leave these times out: {}.",
+                taken
+                    .iter()
+                    .map(Moment::segments_text)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )
+        };
+        let mut system = prompt::TEASER_SYSTEM.to_owned();
+        if notes.chat {
+            system = format!("{system}\n\n{}", prompt::STREAM);
+        }
+        let windows = windows(&notes.transcript, WINDOW_CHARS);
+        let mut found: Vec<(f64, Moment, Moment)> = Vec::new();
+        for text in &windows {
+            say(&format!("asking {} for two-part stories", llm.name()));
+            let ask = opts.teasers.div_ceil(windows.len()) + 1;
+            let answer = llm.ask(
+                &system,
+                &[Part::Text(prompt::teaser_user(
+                    &title, text, ask, &used, opts.min, opts.max,
+                ))],
+            )?;
+            for t in moment::parse_teasers(&answer) {
+                match t.moments(duration, opts.min, opts.max) {
+                    Ok((one, two)) => {
+                        let clash = taken
+                            .iter()
+                            .chain(found.iter().flat_map(|f| [&f.1, &f.2]))
+                            .any(|m| m.overlaps(&one) || m.overlaps(&two));
+                        if clash {
+                            say(&format!(
+                                "left out the teaser \"{}\": already clipped",
+                                t.hook1
+                            ));
+                        } else {
+                            let caption = moment::tidy_tags(&one.caption, &opts.guidelines);
+                            let one = Moment {
+                                caption: caption.clone(),
+                                ..one
+                            };
+                            let two = Moment { caption, ..two };
+                            found.push((t.score, one, two));
+                        }
+                    }
+                    Err(why) => say(&format!("left out the teaser \"{}\": {why}", t.hook1)),
+                }
+            }
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        found.truncate(opts.teasers);
+        say(&format!("{} two-part stories kept", found.len()));
+        Ok(found.into_iter().map(|(_, a, b)| (a, b)).collect())
+    }
+
     /// Times in the source across a moment: its start, its end, and evenly in between.
     pub fn frame_times(m: &Moment, count: usize) -> Vec<f64> {
         let len = m.length();
@@ -668,6 +748,11 @@ impl Studio {
                 better.effects = crate::moment::keep_effects(effects.clone(), &better.segments);
             }
             better.tease = story.tease;
+            better.punch = if opts.punchline {
+                story.punch.clone()
+            } else {
+                None
+            };
             // the second look's scores rank the clips; a first pass score is out of 10 too
             better.score = story.score().unwrap_or(better.score);
             if !story.segments.is_empty() {
@@ -1225,8 +1310,29 @@ impl Studio {
             }
             played.insert(0, *t);
         }
-        self.media
-            .render(video, &played, &words, &m.hook, &layout, &beats, out)?;
+        // the punch line in clip time: in the first part that says it, past the opening peak
+        let kept = crate::moment::keep_punch(m.punch.clone(), &segments);
+        let punch = kept.as_ref().and_then(|p| {
+            let skip = usize::from(tease.is_some());
+            let mut at = played.iter().take(skip).map(Segment::len).sum::<f64>();
+            for s in played.iter().skip(skip) {
+                if p.at >= s.start && p.at < s.end {
+                    return Some(crate::render::PunchShown::new(at + p.at - s.start, &p.text));
+                }
+                at += s.len();
+            }
+            None
+        });
+        self.media.render(
+            video,
+            &played,
+            &words,
+            &m.hook,
+            &layout,
+            &beats,
+            punch.as_ref(),
+            out,
+        )?;
         let seconds = self.media.duration(out)?;
         Ok(Made {
             file: out.to_path_buf(),
@@ -1272,6 +1378,26 @@ impl Studio {
             let clip = self.make(video, &shown, &m, &file)?;
             write_caption(out_dir, &clip, &Self::title(video))?;
             made.push(clip);
+        }
+        if opts.teasers > 0 {
+            let taken: Vec<Moment> = made.iter().map(|c| c.moment.clone()).collect();
+            let pairs = self.teasers(video, &notes, opts, &taken, say)?;
+            let first = made.len();
+            for (i, (one, two)) in pairs.into_iter().enumerate() {
+                let base = format!("{:02}-{}", first + i + 1, slug(&one.hook));
+                for (n, part) in [(1, one), (2, two)] {
+                    let file = out_dir.join(format!("{base}-part{n}.mp4"));
+                    say(&format!(
+                        "making teaser part {n} \"{}\" ({:.0} s)",
+                        part.hook,
+                        part.length()
+                    ));
+                    let shown = self.clip_words(video, &words, &part, &opts.language, say);
+                    let clip = self.make(video, &shown, &part, &file)?;
+                    write_caption(out_dir, &clip, &Self::title(video))?;
+                    made.push(clip);
+                }
+            }
         }
         if made.is_empty() {
             return Err(Error::Input(format!(
@@ -1537,6 +1663,7 @@ mod tests {
     fn moment(segs: &[(f64, f64)]) -> Moment {
         Moment {
             tease: None,
+            punch: None,
             segments: segs
                 .iter()
                 .map(|&(start, end)| Segment { start, end })

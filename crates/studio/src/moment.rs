@@ -54,6 +54,37 @@ pub struct Moment {
     /// crash) before going back to the setup; None: it plays in order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tease: Option<f64>,
+    /// The line that makes the clip (the punchline, the cry), shown big when it is said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub punch: Option<Punch>,
+}
+
+/// A line said in the clip, written big on screen as it is said: the key point a viewer
+/// remembers, as the clip edits that make people stop on a statement do.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Punch {
+    /// When it starts being said, a time of the video.
+    pub at: f64,
+    pub text: String,
+}
+
+/// The longest punch line shown: past it, it is a sentence, not a punch.
+pub const PUNCH_WORDS: usize = 8;
+
+/// A punch line kept: said inside the clip, short, with something to show.
+pub fn keep_punch(p: Option<Punch>, segments: &[Segment]) -> Option<Punch> {
+    let p = p?;
+    let text = p
+        .text
+        .trim()
+        .trim_matches(['"', '«', '»', '“', '”'])
+        .trim()
+        .to_owned();
+    let words = text.split_whitespace().count();
+    let inside = segments
+        .iter()
+        .any(|s| p.at >= s.start && p.at <= s.end - 0.5);
+    (inside && (1..=PUNCH_WORDS).contains(&words)).then_some(Punch { at: p.at, text })
 }
 
 /// An effect at a time of the source: "zoom" (a slow push in on the peak), "cam" (the
@@ -187,6 +218,8 @@ pub struct Story {
     pub effects: Option<Vec<Effect>>,
     /// The peak to open the clip on, when it should open on it.
     pub tease: Option<f64>,
+    /// The line that makes the clip, to show big.
+    pub punch: Option<Punch>,
 }
 
 impl Story {
@@ -239,7 +272,84 @@ pub fn parse_story(answer: &str) -> Option<Story> {
             .filter(|&open| open)
             .and_then(|_| v.get("beats")?.get("payoff"))
             .and_then(time),
+        punch: v.get("punch").and_then(|p| {
+            Some(Punch {
+                at: time(p.get("at")?)?,
+                text: p.get("text")?.as_str()?.to_owned(),
+            })
+        }),
     })
+}
+
+/// A story told over two clips: part 1 stops right before its outcome, part 2 shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Teaser {
+    pub part1: Vec<Segment>,
+    pub part2: Vec<Segment>,
+    pub hook1: String,
+    pub hook2: String,
+    pub caption: String,
+    pub why: String,
+    pub score: f64,
+}
+
+impl Teaser {
+    /// Its two parts as moments, each cut to the wanted length.
+    pub fn moments(&self, duration: f64, min: f64, max: f64) -> Result<(Moment, Moment), String> {
+        let part = |segments: &[Segment], hook: &str| {
+            Moment {
+                segments: segments.to_vec(),
+                hook: hook.to_owned(),
+                caption: self.caption.clone(),
+                kind: "teaser".into(),
+                why: self.why.clone(),
+                score: self.score,
+                effects: vec![],
+                tease: None,
+                punch: None,
+            }
+            .validated(duration, min, max)
+        };
+        let one = part(&self.part1, &self.hook1)?;
+        let two = part(&self.part2, &self.hook2)?;
+        // part 2 goes on from part 1: it may replay its last seconds, never start before it
+        if two.segments[0].start < one.segments[0].start {
+            return Err("part 2 starts before part 1".into());
+        }
+        Ok((one, two))
+    }
+}
+
+/// The teasers in an answer, unreadable ones left out.
+pub fn parse_teasers(answer: &str) -> Vec<Teaser> {
+    let Some(Value::Array(list)) = extract_json(answer) else {
+        return vec![];
+    };
+    let parts = |v: Option<&Value>| match v {
+        Some(Value::Array(p)) => p.iter().filter_map(segment).collect::<Vec<_>>(),
+        _ => vec![],
+    };
+    let text = |v: &Value, k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
+    list.iter()
+        .filter_map(|v| {
+            let t = Teaser {
+                part1: parts(v.get("part1")),
+                part2: parts(v.get("part2")),
+                hook1: text(v, "hook1"),
+                hook2: text(v, "hook2"),
+                caption: text(v, "caption"),
+                why: text(v, "why"),
+                score: v.get("score").and_then(time).unwrap_or(5.0),
+            };
+            (!t.part1.is_empty() && !t.part2.is_empty() && !t.hook1.is_empty()).then_some(t)
+        })
+        .collect()
 }
 
 /// The camera check's answer: whether each picture shows a webcam. None: unreadable.
@@ -458,6 +568,7 @@ fn moment(v: &Value) -> Option<Moment> {
             .map(|list| effects(list))
             .unwrap_or_default(),
         tease: None,
+        punch: None,
     })
 }
 
@@ -639,6 +750,58 @@ mod tests {
     }
 
     #[test]
+    fn a_teaser_is_two_parts_the_second_going_on_from_the_first() {
+        let t = parse_teasers(
+            r#"[{"part1": [["10:00.0", "10:25.0"]], "part2": [["10:21.0", "10:45.0"]],
+                "hook1": "Il tente de semer 6 étoiles", "hook2": "Partie 2 : va-t-il s'en sortir ?",
+                "caption": "La suite en partie 2 #gta6", "why": "chase", "score": 7},
+               {"part1": [], "hook1": "rien"}]"#,
+        );
+        assert_eq!(t.len(), 1);
+        let (one, two) = t[0].moments(3600.0, 18.0, 55.0).unwrap();
+        assert_eq!(
+            (one.segments[0].start, two.segments[0].start),
+            (600.0, 621.0)
+        );
+        assert_eq!(two.hook, "Partie 2 : va-t-il s'en sortir ?");
+        assert_eq!(one.kind, "teaser");
+        let backwards = Teaser {
+            part2: vec![Segment {
+                start: 500.0,
+                end: 530.0,
+            }],
+            ..t[0].clone()
+        };
+        assert!(backwards.moments(3600.0, 18.0, 55.0).is_err());
+    }
+
+    #[test]
+    fn the_punch_line_is_kept_short_and_inside_the_clip() {
+        let s =
+            parse_story(r#"{"keep": true, "punch": {"at": "01:05.2", "text": "« Il m'a vu ! »"}}"#)
+                .unwrap();
+        let p = s.punch.clone().unwrap();
+        assert_eq!((p.at, p.text.as_str()), (65.2, "« Il m'a vu ! »"));
+        let parts = [Segment {
+            start: 60.0,
+            end: 80.0,
+        }];
+        assert_eq!(keep_punch(s.punch, &parts).unwrap().text, "Il m'a vu !");
+        let outside = Punch {
+            at: 90.0,
+            text: "trop tard".into(),
+        };
+        assert!(keep_punch(Some(outside), &parts).is_none());
+        let long = Punch {
+            at: 61.0,
+            text: "un deux trois quatre cinq six sept huit neuf".into(),
+        };
+        assert!(keep_punch(Some(long), &parts).is_none());
+        let none = parse_story(r#"{"keep": true, "punch": null}"#).unwrap();
+        assert!(none.punch.is_none());
+    }
+
+    #[test]
     fn the_second_look_opens_on_the_peak_only_when_asked() {
         let s =
             parse_story(r#"{"keep": true, "open_on_peak": true, "beats": {"payoff": "01:02.5"}}"#)
@@ -654,6 +817,7 @@ mod tests {
     fn validation_orders_merges_and_checks_length() {
         let m = Moment {
             tease: None,
+            punch: None,
             segments: vec![
                 Segment {
                     start: 40.0,
@@ -701,6 +865,7 @@ mod tests {
     fn overlapping_moments_are_the_same_moment() {
         let a = Moment {
             tease: None,
+            punch: None,
             segments: vec![Segment {
                 start: 0.0,
                 end: 30.0,

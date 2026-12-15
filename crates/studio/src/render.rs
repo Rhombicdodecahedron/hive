@@ -260,7 +260,12 @@ pub fn ass_time(t: f64) -> String {
 /// One ASS event per word: the line grows as each word is said, the current one in colour,
 /// and goes as soon as the voice stops. Times are in the clip (parts back to back).
 pub fn captions(words: &[Word], segments: &[Segment], layout: &Layout) -> Vec<String> {
-    caption_steps(words, segments, layout)
+    captions_of(caption_steps(words, segments, layout), layout)
+}
+
+/// The ASS events of caption steps.
+pub fn captions_of(steps: Vec<Step>, layout: &Layout) -> Vec<String> {
+    steps
         .into_iter()
         .map(|s| {
             let mut said = s.words;
@@ -378,6 +383,72 @@ pub fn caption_steps(words: &[Word], segments: &[Segment], layout: &Layout) -> V
         offset += seg.len();
     }
     steps
+}
+
+/// The clip's punch line, in clip time: shown big from `at` to `until`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PunchShown {
+    pub at: f64,
+    pub until: f64,
+    pub text: String,
+}
+
+impl PunchShown {
+    /// `text` said at `at` (clip time): on screen while it is said, a beat longer to be read.
+    pub fn new(at: f64, text: &str) -> Self {
+        let words = text.split_whitespace().count() as f64;
+        Self {
+            at,
+            until: at + (0.8 + 0.38 * words).clamp(1.4, 2.8),
+            text: text.to_owned(),
+        }
+    }
+
+    /// Captions said meanwhile would only repeat it, under it.
+    pub fn hides(&self, s: &Step) -> bool {
+        s.t0 < self.until && s.t1 > self.at
+    }
+}
+
+/// The punch line as an ASS event in `style`: big, yellow, a thick black edge, popping in over
+/// the game, middle of the screen (where the eyes already are, between the webcam and the
+/// captions), a line every 14 characters or so.
+pub fn punch_event(p: &PunchShown, layout: &Layout, style: &str) -> String {
+    let text = if layout.uppercase {
+        p.text.to_uppercase()
+    } else {
+        p.text.clone()
+    };
+    let mut lines: Vec<String> = Vec::new();
+    for w in ass_escape(&text).split_whitespace() {
+        match lines.last_mut() {
+            Some(l) if l.chars().count() + 1 + w.chars().count() <= 14 => {
+                l.push(' ');
+                l.push_str(w);
+            }
+            _ => lines.push(w.to_owned()),
+        }
+    }
+    let x = layout.width / 2;
+    let y = if layout.stream.is_some() || layout.template.is_some() {
+        layout.height * 58 / 100
+    } else {
+        layout.band_top() + layout.band() / 2
+    };
+    let size = layout.caption_size * 13 / 10;
+    format!(
+        "Dialogue: 1,{},{},{style},,0,0,0,,{{\\an5\\pos({x},{y})\\fs{size}\\b1\\bord9\\shad0\\1c&H4DE1FF&\\3c&H000000&\\frz-3\\fscx55\\fscy55\\t(0,140,\\fscx112\\fscy112)\\t(140,240,\\fscx100\\fscy100)\\fad(40,180)}}{}",
+        ass_time(p.at),
+        ass_time(p.until),
+        lines.join("\\N"),
+    )
+}
+
+/// The first style an ASS file defines, for a line added to it.
+pub fn first_style(ass: &str) -> Option<&str> {
+    ass.lines()
+        .find_map(|l| l.strip_prefix("Style: "))
+        .and_then(|l| l.split(',').next())
 }
 
 fn ass_escape(text: &str) -> String {
@@ -580,6 +651,30 @@ fn stream_graph(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_punch_line_pops_in_big_and_hides_the_captions_saying_it() {
+        let p = PunchShown::new(4.0, "il m'a vu en plein deal");
+        assert!((p.until - 6.8).abs() < 1e-9, "at most 2.8 s");
+        let e = punch_event(&p, &Layout::default(), "Cap");
+        assert!(
+            e.starts_with("Dialogue: 1,0:00:04.00,0:00:06.80,Cap,"),
+            "{e}"
+        );
+        assert!(e.ends_with("IL M'A VU EN\\NPLEIN DEAL"), "{e}");
+        let step = |t0: f64, t1: f64| Step {
+            t0,
+            t1,
+            words: vec![],
+            voice: None,
+        };
+        assert!(p.hides(&step(5.0, 5.5)));
+        assert!(!p.hides(&step(7.5, 8.0)));
+        assert_eq!(
+            first_style("Style: Plate,Archivo\nStyle: Cap,x"),
+            Some("Plate")
+        );
+    }
 
     fn w(text: &str, s: f64, e: f64) -> Word {
         Word {

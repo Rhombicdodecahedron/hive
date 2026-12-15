@@ -3,6 +3,17 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.17.0 (2026-12-15)
+
+- The clip's punch line is written big over the game as it is said, popping in, the captions
+  it repeats hidden meanwhile (`studio.punchline`, on by default; `--no-punchline`).
+- Two-part teasers: `studio.teasers = N` or `--teasers N` also makes up to N stories told over
+  two clips (`…-part1`, `…-part2`), part 1 stopping right before the outcome, part 2 replaying
+  its last seconds and showing it.
+- The chat's reactions count people, not messages, against the usual of that hour, and say
+  what kind of reaction it was (laughing, shock, hype, asking for a clip), in French and
+  English.
+
 ## 0.16.2 (2026-12-15)
 
 - Subtitles stay on the voice with a whisper-server transcript: its word times put a whole

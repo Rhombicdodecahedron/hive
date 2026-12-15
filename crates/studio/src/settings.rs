@@ -61,6 +61,10 @@ pub struct Settings {
     pub review: Option<bool>,
     /// Make dark moments too (a horror game).
     pub keep_dark: Option<bool>,
+    /// The clip's punch line written big when it is said (true unless set to false).
+    pub punchline: Option<bool>,
+    /// Stories told over two clips on top of the others (0, the default: none).
+    pub teasers: Option<usize>,
     /// Keys of the table that are none of the above, a typo most often: said, then ignored.
     #[serde(flatten, skip_serializing)]
     pub unknown: std::collections::BTreeMap<String, serde_json::Value>,
@@ -199,6 +203,8 @@ impl Settings {
             rules: d.rules,
             review: self.review.unwrap_or(d.review),
             keep_dark: self.keep_dark.unwrap_or(d.keep_dark),
+            punchline: self.punchline.unwrap_or(d.punchline),
+            teasers: self.teasers.unwrap_or(d.teasers),
         }
     }
 }
