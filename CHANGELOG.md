@@ -10,9 +10,12 @@ which release and commit is running.
   reaction (the LLM's, or where the webcam moves most), a shake on a jump scare, dark games
   brightened, captions popping in line by line. The silences between lines are cut only with
   `studio.pauses = true` (talk, a podcast): on gameplay every cut shows as a jump.
-- A clip is one stretch a viewer can follow: parts a few seconds apart play through, and a
-  setup fetched from minutes earlier is dropped, the clip starting earlier in the same stretch
-  instead. The LLM is asked for one continuous stretch, two parts at most.
+- Every finished clip is watched by a viewer who never saw the stream (frames through it and
+  its words, nothing else): what they missed (the arrest the title promises, a jump they can't
+  explain, an end before the outcome) goes back to the editor, who recuts it from what is said
+  around it, and the viewer watches again; still not followed, the clip is left out.
+- Parts a few seconds apart play through, and the LLM is asked for one continuous stretch,
+  two parts at most: on gameplay every jump shows.
 - Sounds under the edit (whoosh on cuts, pop on the punch line, hit on the peak, bass on the
   payoff, a shimmer on the end card) from a sound kit in `<data>/sounds`: the SFX Kit (CC0)
   works as it is. `studio.montage = false` or `--no-montage` for the plain cut.

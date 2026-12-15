@@ -174,6 +174,11 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
             r#"{"keep": true, "scores": {"hook": 6, "story": 6, "emotion": 6, "alone": 6}, "why": "fine"}"#,
         ),
         chat(r#"{"ok": true, "loose": [], "segments": [], "story": "it holds"}"#),
+        // a viewer watches each finished clip
+        chat(
+            r#"{"story": "it blows up, he laughs", "missing": [], "verdict": "good", "watch": 8}"#,
+        ),
+        chat(r#"{"story": "a third one", "missing": [], "verdict": "good", "watch": 6}"#),
     ]);
     let llm: Box<dyn Llm> = Box::new(OpenAi::new(
         &format!("{base}/v1"),
@@ -254,10 +259,12 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
     let seen = seen.lock().unwrap();
     assert_eq!(
         seen.len(),
-        8,
+        10,
         "a first look, one pick, then one look per bright moment (the dark one never asked), \
-         and a thread check per kept one, again after a recut"
+         a thread check per kept one, again after a recut, and a viewer per clip made"
     );
+    let viewer = seen[8]["body"]["messages"][0]["content"].as_str().unwrap();
+    assert!(viewer.contains("never seen this streamer"), "{viewer}");
     let thread_system = seen[3]["body"]["messages"][0]["content"].as_str().unwrap();
     assert!(thread_system.contains("loose threads"), "{thread_system}");
     let text_of = |i: usize| {

@@ -218,6 +218,38 @@ pub fn story_user(
 
 /// The last look at a cut, from its words alone: read as its viewer hears it, does it hold
 /// together, and where to cut it so it does.
+/// The viewer's look at a finished clip: someone who never saw the stream, scrolling.
+pub const VIEWER_SYSTEM: &str = "\
+You are a TikTok viewer scrolling your feed. You have never seen this streamer or this stream. \
+You get one finished clip: frames taken through it in order (its second in the corner, the \
+title written on top of it visible on them) and what is said in it, in order. Watch it as \
+you would on your phone, with nothing else.
+
+Tell what you understood happens, in two sentences. Then be honest about what doesn't work for \
+you: something the title or a line promises that you never see (\"he gets arrested\" and no \
+arrest on screen), something referred to that you never saw, a jump to another place or time \
+you can't explain, a start where you don't know what is going on, an end that stops before \
+you know how it turned out. Then: would you watch it to the end?
+
+Answer with JSON only:
+{\"story\": \"what happens, as you understood it\", \"missing\": [\"what you needed and didn't \
+get, precisely: what you expected to see or hear and where\"], \"verdict\": \"good|fix|drop\", \
+\"watch\": 0-10, \"why\": \"one sentence\"}
+good: you got it and it lands. fix: the story is there but the cut lacks something you name in \
+missing. drop: nothing worth a clip happens, or it can't be followed at all.";
+
+/// What a viewer said of the finished clip, for the editor to fix the cut with.
+pub fn viewer_note(story: &str, missing: &[String]) -> String {
+    format!(
+        "A viewer who never saw the stream watched the finished clip. They understood: {story}\n\
+         What they missed: {}.\n\
+         Fix the cut so they get it: take in what they missed from what is said around the clip \
+         (start earlier, end later, or bring back a part), still one stretch they can follow. If \
+         what they missed isn't in the video, drop it.\n\n",
+        missing.join("; ")
+    )
+}
+
 pub const THREAD_SYSTEM: &str = "\
 You are the editor of a TikTok page. You read a short clip cut from a long live stream as \
 its viewer hears it: only its parts, in order, nothing before and nothing after. The viewer \
@@ -270,6 +302,7 @@ pub fn thread_user(
     after: &str,
     min: f64,
     max: f64,
+    viewer: &str,
 ) -> String {
     let mut parts = String::new();
     for (i, (s, text)) in m.segments.iter().zip(heard).enumerate() {
@@ -293,7 +326,7 @@ pub fn thread_user(
         }
     };
     format!(
-        "The clip's hook: \"{}\". It lasts {:.0} s; it may last {min:.0} to {max:.0} s.\n\n\
+        "{viewer}The clip's hook: \"{}\". It lasts {:.0} s; it may last {min:.0} to {max:.0} s.\n\n\
          The clip, as heard:\n{parts}\n\
          Said in the stream before the clip:\n{}\n\
          Said just after it:\n{}",

@@ -92,8 +92,6 @@ impl Notes {
 const REDO_LOOPED: f64 = 0.15;
 /// The last part runs this much past its end: the clip ends on the reaction, not on a syllable.
 const TAIL: f64 = 1.2;
-/// A clip whose setup was fetched from far away starts earlier instead, to last this long.
-const LEAST: f64 = 22.0;
 /// Under this, the brighter part of a game's frame (its 90th percentile, 0 to 255) is too dark
 /// to see on a phone in daylight: the game is brightened.
 const DIM: f64 = 95.0;
@@ -112,6 +110,9 @@ const THREAD_BEFORE: f64 = 120.0;
 const THREAD_AFTER: f64 = 30.0;
 /// A cut fixed this many times and still loose is left out.
 const THREAD_ROUNDS: usize = 2;
+/// A clip is watched at most this many times: made, recut once from what the viewer missed,
+/// watched again.
+const VIEWINGS: usize = 2;
 
 /// Whether a moment is worth making, and why not.
 #[derive(Debug, Clone, Serialize)]
@@ -893,7 +894,7 @@ impl Studio {
                 }
             }
             let Some(better) =
-                self.follow_thread(llm.as_ref(), video, better, notes, duration, opts, say)?
+                self.follow_thread(llm.as_ref(), video, better, notes, duration, opts, "", say)?
             else {
                 continue;
             };
@@ -911,6 +912,111 @@ impl Studio {
         Ok(kept)
     }
 
+    /// The finished clip watched by someone who never saw the stream: frames through it and
+    /// what is said, nothing else. Something missing (the arrest the title promises, a jump
+    /// they can't explain, an end before the outcome): the editor recuts it with what is said
+    /// around it, and the viewer watches again; still not followed, or nothing worth it: the
+    /// clip is left out. None: left out.
+    #[allow(clippy::too_many_arguments)]
+    fn viewed(
+        &self,
+        video: &Path,
+        words: &[Word],
+        notes: &Notes,
+        clip: Made,
+        opts: &Options,
+        say: &dyn Fn(&str),
+    ) -> Result<Option<Made>> {
+        let Some(llm) = self.llm.as_ref().filter(|_| opts.review) else {
+            return Ok(Some(clip));
+        };
+        let mut clip = clip;
+        for round in 0..VIEWINGS {
+            let Some(v) = self.watch(llm.as_ref(), &clip, words)? else {
+                return Ok(Some(clip));
+            };
+            if v.good() {
+                say(&format!(
+                    "a viewer got \"{}\" ({:.0}/10): {}",
+                    clip.moment.hook, v.watch, v.story
+                ));
+                return Ok(Some(clip));
+            }
+            let missed = if v.missing.is_empty() {
+                v.why.clone()
+            } else {
+                v.missing.join("; ")
+            };
+            if v.verdict == "drop" || round + 1 == VIEWINGS {
+                say(&format!(
+                    "left out \"{}\": a viewer didn't follow it ({missed})",
+                    clip.moment.hook
+                ));
+                let _ = fs::remove_file(&clip.file);
+                return Ok(None);
+            }
+            say(&format!(
+                "recutting \"{}\": a viewer missed {missed}",
+                clip.moment.hook
+            ));
+            let duration = self.media.duration(video)?;
+            let note = prompt::viewer_note(&v.story, &v.missing);
+            let Some(m) = self.follow_thread(
+                llm.as_ref(),
+                video,
+                clip.moment.clone(),
+                notes,
+                duration,
+                opts,
+                &note,
+                say,
+            )?
+            else {
+                let _ = fs::remove_file(&clip.file);
+                return Ok(None);
+            };
+            let shown = self.clip_words(video, words, &m, &opts.language, say);
+            clip = self.make(video, &shown, &m, &clip.file)?;
+        }
+        Ok(Some(clip))
+    }
+
+    /// One viewer's look at a finished clip: 16 frames through it and its words, in order.
+    fn watch(&self, llm: &dyn Llm, clip: &Made, words: &[Word]) -> Result<Option<moment::Viewing>> {
+        let times: Vec<f64> = (0..16)
+            .map(|k| clip.seconds * (f64::from(k) + 0.5) / 16.0)
+            .collect();
+        let sheet = self.media.work_file("viewer.png")?;
+        self.media.grid(&clip.file, &times, 8, 180, 320, &sheet)?;
+        let png = fs::read(&sheet).map_err(|e| Error::read(&sheet, e))?;
+        let said: Vec<String> = clip
+            .moment
+            .segments
+            .iter()
+            .map(|s| {
+                words
+                    .iter()
+                    .filter(|w| w.s >= s.start && w.e <= s.end + 0.2)
+                    .map(|w| w.w.trim())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .filter(|t| !t.is_empty())
+            .collect();
+        let text = format!(
+            "The clip lasts {:.0} s. Its title, written on top: \"{}\".\n\nWhat is said in it, in order:\n{}",
+            clip.seconds,
+            clip.moment.hook,
+            if said.is_empty() {
+                "(nothing)".to_owned()
+            } else {
+                said.join("\n[cut]\n")
+            }
+        );
+        let answer = llm.ask(prompt::VIEWER_SYSTEM, &[Part::Png(png), Part::Text(text)])?;
+        Ok(moment::parse_viewing(&answer))
+    }
+
     /// The last look at a cut: its words read as its viewer hears them, part after part. A line
     /// about something the clip doesn't show (\"what I just saw\"), a reaction to a part that was
     /// cut, a question left open: the LLM recuts it from what is said around it, or it is left
@@ -924,6 +1030,7 @@ impl Studio {
         notes: &Notes,
         duration: f64,
         opts: &Options,
+        viewer: &str,
         say: &dyn Fn(&str),
     ) -> Result<Option<Moment>> {
         for round in 0..=THREAD_ROUNDS {
@@ -940,6 +1047,7 @@ impl Studio {
                 &notes.between(span.end + 0.01, span.end + THREAD_AFTER),
                 opts.min,
                 opts.max,
+                viewer,
             );
             // what is on screen where each part starts and ends: a chase cut in the middle
             // reads fine in the words alone
@@ -1576,7 +1684,7 @@ impl Studio {
     pub fn make(&self, video: &Path, words: &[Word], m: &Moment, out: &Path) -> Result<Made> {
         let duration = self.media.duration(video)?;
         let segments = words::settle(
-            &words::tighten(&crate::moment::continuous(&m.segments, LEAST), words, 0.15),
+            &words::tighten(&crate::moment::played_through(&m.segments), words, 0.15),
             words,
             TAIL,
             duration,
@@ -1707,6 +1815,10 @@ impl Studio {
             say(&format!("making \"{}\" ({:.0} s)", m.hook, m.length()));
             let shown = self.clip_words(video, &words, &m, &opts.language, say);
             let clip = self.make(video, &shown, &m, &file)?;
+            // a viewer who never saw the stream watches it before it is kept
+            let Some(clip) = self.viewed(video, &words, &notes, clip, opts, say)? else {
+                continue;
+            };
             write_caption(out_dir, &clip, &Self::title(video))?;
             made.push(clip);
         }

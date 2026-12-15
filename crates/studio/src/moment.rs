@@ -147,17 +147,11 @@ pub fn keep_effects(effects: Vec<Effect>, segments: &[Segment]) -> Vec<Effect> {
     out
 }
 
-/// The most a clip may skip between two of its parts. On gameplay a skip is seen (the car is
-/// elsewhere, the night fell): past a few seconds the viewer loses the thread.
-pub const MOST_SKIP: f64 = 12.0;
 /// Parts this close play through: a jump of a second or two looks like a glitch.
 const PLAY_THROUGH: f64 = 4.0;
 
-/// The parts as one story a viewer can follow: parts close together played through, and the
-/// stretch that ends the clip (its payoff) kept with only the parts a short skip before it;
-/// a setup taken from minutes earlier goes, the clip starting earlier in the same stretch
-/// instead when it would be under `least` seconds.
-pub fn continuous(segments: &[Segment], least: f64) -> Vec<Segment> {
+/// Parts a few seconds apart played through: a jump of a second or two looks like a glitch.
+pub fn played_through(segments: &[Segment]) -> Vec<Segment> {
     let mut merged: Vec<Segment> = Vec::new();
     for s in segments {
         match merged.last_mut() {
@@ -165,18 +159,7 @@ pub fn continuous(segments: &[Segment], least: f64) -> Vec<Segment> {
             _ => merged.push(*s),
         }
     }
-    let Some(mut first) = merged.len().checked_sub(1) else {
-        return merged;
-    };
-    while first > 0 && merged[first].start - merged[first - 1].end <= MOST_SKIP {
-        first -= 1;
-    }
-    let mut kept = merged.split_off(first);
-    let length: f64 = kept.iter().map(Segment::len).sum();
-    if first > 0 && length < least {
-        kept[0].start = (kept[0].start - (least - length)).max(0.0);
-    }
-    kept
+    merged
 }
 
 impl Moment {
@@ -499,6 +482,60 @@ fn under_way(v: &Value) -> Vec<String> {
 
 /// The answer of the thread check. Unreadable: None, and the clip stays as the second look cut
 /// it.
+/// A viewer's look at a finished clip.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Viewing {
+    pub story: String,
+    pub missing: Vec<String>,
+    /// "good", "fix" or "drop".
+    pub verdict: String,
+    pub watch: f64,
+    pub why: String,
+}
+
+impl Viewing {
+    pub fn good(&self) -> bool {
+        self.verdict == "good"
+    }
+}
+
+/// The viewer's answer. Unreadable: None, and the clip stays as made.
+pub fn parse_viewing(answer: &str) -> Option<Viewing> {
+    let v = extract_json(answer)?;
+    let text = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
+    let missing: Vec<String> = v
+        .get("missing")
+        .and_then(Value::as_array)
+        .map(|l| {
+            l.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let verdict = match text("verdict").to_lowercase().as_str() {
+        "drop" => "drop",
+        "fix" => "fix",
+        _ if !missing.is_empty() => "fix",
+        _ => "good",
+    }
+    .to_owned();
+    Some(Viewing {
+        story: text("story"),
+        missing,
+        verdict,
+        watch: v.get("watch").and_then(Value::as_f64).unwrap_or(5.0),
+        why: text("why"),
+    })
+}
+
 pub fn parse_thread(answer: &str) -> Option<Thread> {
     let v = extract_json(answer)?;
     let mut loose: Vec<String> = v
@@ -722,26 +759,35 @@ pub(crate) fn extract_json(text: &str) -> Option<Value> {
 }
 
 #[cfg(test)]
+mod viewing {
+    use super::*;
+
+    #[test]
+    fn a_viewer_who_missed_something_asks_for_a_fix() {
+        let v = parse_viewing(r#"{"story": "il conduit", "missing": ["l'arrestation promise par le titre"], "verdict": "good", "watch": 4}"#).unwrap();
+        assert_eq!(v.verdict, "fix", "something missing is never good");
+        assert!(!v.good());
+        let v = parse_viewing(r#"{"story": "x", "missing": [], "verdict": "good", "watch": 8}"#)
+            .unwrap();
+        assert!(v.good());
+        assert_eq!(
+            parse_viewing(r#"{"verdict": "DROP"}"#).unwrap().verdict,
+            "drop"
+        );
+    }
+}
+
+#[cfg(test)]
 mod continuity {
     use super::*;
 
-    fn s(start: f64, end: f64) -> Segment {
-        Segment { start, end }
-    }
-
     #[test]
-    fn a_clip_never_jumps_minutes_to_fetch_its_setup() {
-        // a setup 51 s before the rest: gone, the clip starting earlier in the payoff's stretch
+    fn parts_a_few_seconds_apart_play_through() {
+        let s = |start: f64, end: f64| Segment { start, end };
         assert_eq!(
-            continuous(&[s(10928.0, 10935.0), s(10986.0, 11015.0)], 30.0),
-            vec![s(10985.0, 11015.0)]
-        );
-        // a short skip of dead time stays; a tiny one plays through
-        assert_eq!(
-            continuous(&[s(154.0, 168.0), s(178.0, 194.0), s(196.0, 222.0)], 20.0),
+            played_through(&[s(154.0, 168.0), s(178.0, 194.0), s(196.0, 222.0)]),
             vec![s(154.0, 168.0), s(178.0, 222.0)]
         );
-        assert_eq!(continuous(&[s(1.0, 9.0)], 20.0), vec![s(1.0, 9.0)]);
     }
 }
 
