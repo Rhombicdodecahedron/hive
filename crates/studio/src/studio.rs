@@ -952,7 +952,10 @@ impl Studio {
                     "left out \"{}\": a viewer didn't follow it ({missed})",
                     clip.moment.hook
                 ));
-                let _ = fs::remove_file(&clip.file);
+                set_aside(
+                    &clip,
+                    &format!("{}\n\nCe qu'il a compris : {}", missed, v.story),
+                );
                 return Ok(None);
             }
             say(&format!(
@@ -972,7 +975,10 @@ impl Studio {
                 say,
             )?
             else {
-                let _ = fs::remove_file(&clip.file);
+                set_aside(
+                    &clip,
+                    &format!("{missed}\n\nLe monteur n'a pas pu le recouper."),
+                );
                 return Ok(None);
             };
             let shown = self.clip_words(video, words, &m, &opts.language, say);
@@ -1863,6 +1869,28 @@ impl Studio {
         let text = serde_json::to_string_pretty(&made).map_err(|e| Error::write(&manifest, e))?;
         fs::write(&manifest, text).map_err(|e| Error::write(&manifest, e))?;
         Ok(made)
+    }
+}
+
+/// The folder clips a viewer didn't follow go to, beside the others ("_": Clipdeck doesn't list
+/// it as clips to post): a person can still
+/// watch them and judge the viewer.
+pub const SET_ASIDE: &str = "_mis-de-cote";
+
+/// A clip a viewer didn't follow moved to `SET_ASIDE`, with why in a text file beside it.
+fn set_aside(clip: &Made, why: &str) {
+    let (Some(dir), Some(name)) = (clip.file.parent(), clip.file.file_name()) else {
+        return;
+    };
+    let aside = dir.join(SET_ASIDE);
+    // best effort: a clip that can't be moved stays out of the list anyway
+    if fs::create_dir_all(&aside).is_ok() && fs::rename(&clip.file, aside.join(name)).is_ok() {
+        let _ = fs::write(
+            aside.join(name).with_extension("txt"),
+            format!("{}\n\n{why}\n", clip.moment.hook),
+        );
+    } else {
+        let _ = fs::remove_file(&clip.file);
     }
 }
 
