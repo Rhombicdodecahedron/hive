@@ -22,6 +22,9 @@ which release and commit is running.
 - Punch ins change the framing between two words, never in one. The second look cuts a clip
   over 40 s toward a turn around its 15th and 30th seconds, and keeps its first line from
   repeating the hook.
+- A template's end card can be drawn instead of a picture: the game's last frame darkened,
+  a line ("Rejoins-nous sur Twitch") and the channel in a pill of the account's colour
+  (`outro.follow = {line, channel, colour}`).
 - `hive clips remake <moments.json> --video <long video>` makes a run's clips again with
   today's edit, without asking the LLM again.
 

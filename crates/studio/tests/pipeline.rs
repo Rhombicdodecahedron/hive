@@ -582,7 +582,8 @@ fn a_clip_follows_its_template() {
             motion: "rise".into(),
         }),
         outro: Some(Outro {
-            picture: picture(&dir, "end.png", "1080x1920", "0x9146FF"),
+            picture: Some(picture(&dir, "end.png", "1080x1920", "0x9146FF")),
+            follow: None,
             seconds: 1.5,
             fade: true,
         }),

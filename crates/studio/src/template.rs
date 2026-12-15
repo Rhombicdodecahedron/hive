@@ -172,15 +172,37 @@ fn intro_seconds() -> f64 {
     2.6
 }
 
-/// A full-frame card after the clip, its last picture held under it.
+/// A full-frame card after the clip, its last picture held under it: a picture, or the
+/// channel to follow written over the darkened game.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Outro {
-    pub picture: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<PathBuf>,
+    /// Instead of a picture: a line ("Rejoins-nous sur Twitch") and the channel's address in a
+    /// pill of the account's colour, over the clip's last frame darkened, as on a stream's clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<Follow>,
     #[serde(default = "outro_seconds")]
     pub seconds: f64,
     /// Fades in rather than cutting in.
     #[serde(default)]
     pub fade: bool,
+}
+
+/// The end card's words, over the game.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Follow {
+    #[serde(default = "follow_line")]
+    pub line: String,
+    /// The Twitch login: letters, digits and "_".
+    pub channel: String,
+    /// The pill's colour (#RRGGBB); empty: Twitch's purple.
+    #[serde(default)]
+    pub colour: String,
+}
+
+fn follow_line() -> String {
+    "Rejoins-nous sur Twitch".into()
 }
 
 fn outro_seconds() -> f64 {
@@ -271,10 +293,28 @@ impl Template {
             .intro
             .iter()
             .map(|i| &i.picture)
-            .chain(self.outro.iter().map(|o| &o.picture))
+            .chain(self.outro.iter().filter_map(|o| o.picture.as_ref()))
         {
             if !p.is_file() {
                 return Err(format!("no picture at {}", p.display()));
+            }
+        }
+        if let Some(o) = &self.outro {
+            match (&o.picture, &o.follow) {
+                (None, None) => return Err("the end card needs a picture or a channel".into()),
+                (_, Some(f))
+                    if f.channel.is_empty()
+                        || !f
+                            .channel
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+                {
+                    return Err(format!(
+                        "the end card's channel \"{}\" isn't a Twitch login",
+                        f.channel
+                    ));
+                }
+                _ => {}
             }
         }
         if let Some(i) = &self.intro {
@@ -457,6 +497,7 @@ pub fn graph(
     fonts: &Path,
     cuts: &[f64],
     beats: &[Beat],
+    outro_texts: Option<(&Path, &Path)>,
 ) {
     let (w, h) = (layout.width, layout.height);
     let cuts: &[f64] = if t.cuts == "none" { &[] } else { cuts };
@@ -741,7 +782,26 @@ pub fn graph(
         ));
     }
     let end = t.outro_seconds();
-    if let Some(o) = &t.outro {
+    let drawn = t
+        .outro
+        .as_ref()
+        .and_then(|o| o.follow.as_ref())
+        .zip(outro_texts);
+    if let Some((f, (line, address))) = drawn {
+        // the game's last frame held and darkened, the line, the channel in its pill
+        let pill = hex(&f.colour).unwrap_or_else(|| "0x9146FF".into());
+        let font = escape_path(&fonts.join(crate::media::face("").0));
+        g.push_str(&format!(
+            ",tpad=stop_mode=clone:stop_duration={end:.2},\
+             drawbox=x=0:y=0:w=iw:h=ih:color=black@0.72:t=fill:enable='gte(t,{length:.2})',\
+             drawtext=fontfile='{font}':textfile='{}':fontsize=70:fontcolor=white:x=(w-text_w)/2:y=h/2-110:enable='gte(t,{length:.2})',\
+             drawtext=fontfile='{font}':textfile='{}':fontsize=60:fontcolor=white:box=1:boxcolor={pill}:boxborderw=20:x=(w-text_w)/2:y=h/2+10:enable='gte(t,{length:.2})'",
+            escape_path(line),
+            escape_path(address),
+        ));
+    } else if let Some(o) = &t.outro
+        && let Some(picture) = &o.picture
+    {
         // a fade needs frames: the picture is looped over the clip and the card
         let fade = if o.fade {
             format!(
@@ -754,7 +814,7 @@ pub fn graph(
         g.push_str(&format!(
             ",tpad=stop_mode=clone:stop_duration={end:.2}[pre];movie='{}',format=rgba,scale={w}:{h}:force_original_aspect_ratio=decrease{fade}[outro];\
              [pre][outro]overlay=(W-w)/2:(H-h)/2:eof_action=repeat:enable='gte(t,{length:.2})'",
-            escape_path(&o.picture)
+            escape_path(picture)
         ));
     }
     g.push_str(",fps=30,format=yuv420p[v];");
@@ -1351,6 +1411,7 @@ mod tests {
                 to: 6.0,
                 size: 0.0,
             }],
+            None,
         );
         assert!(g.contains("color=c=0x101418:s=1080x1920"), "{g}");
         assert!(
@@ -1363,6 +1424,40 @@ mod tests {
         );
         assert!(g.contains("[l0][z1]overlay=0:0[l1]"), "{g}");
         assert!(g.contains("drawbox=x=0:y=0:w=iw:h=ih:color=0x9146FF"));
+
+        // the end card drawn over the game: the line, the channel in the account's colour
+        let mut card = t.clone();
+        card.outro = Some(Outro {
+            picture: None,
+            follow: Some(Follow {
+                line: "Rejoins-nous sur Twitch".into(),
+                channel: "skeesox".into(),
+                colour: "#E91E63".into(),
+            }),
+            seconds: 2.0,
+            fade: false,
+        });
+        let mut g3 = String::from("[v0][a0]concat=n=1:v=1:a=1[vc][ac];");
+        graph(
+            &mut g3,
+            &card,
+            &Layout::default(),
+            12.0,
+            &["/tmp/h0.txt"],
+            None,
+            Path::new("/tmp/fonts"),
+            &[],
+            &[],
+            Some((Path::new("/tmp/line.txt"), Path::new("/tmp/address.txt"))),
+        );
+        assert!(
+            g3.contains("tpad=stop_mode=clone:stop_duration=2.00"),
+            "{g3}"
+        );
+        assert!(g3.contains(
+            "textfile='/tmp/address.txt':fontsize=60:fontcolor=white:box=1:boxcolor=0xE91E63"
+        ));
+        assert!(!g3.contains("movie="), "no picture: {g3}");
 
         // the face found in the camera: cut around it, and pushed in on while they react
         let mut faced = t.clone();
@@ -1383,6 +1478,7 @@ mod tests {
                 to: 9.5,
                 size: 0.8,
             }],
+            None,
         );
         assert!(g2.contains("split=3[z0src][z1src][face0src]"), "{g2}");
         assert!(

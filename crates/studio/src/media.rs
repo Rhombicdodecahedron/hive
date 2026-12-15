@@ -590,6 +590,18 @@ impl Media {
                     })
                     .take(segments.len().saturating_sub(1))
                     .collect();
+                // the end card's words over the game, when it is drawn rather than a picture
+                let outro_files = match t.outro.as_ref().and_then(|o| o.follow.as_ref()) {
+                    Some(f) => {
+                        let line = work.join("outro-line.txt");
+                        let address = work.join("outro-address.txt");
+                        fs::write(&line, &f.line).map_err(|e| Error::write(&line, e))?;
+                        fs::write(&address, format!("twitch.tv/{}", f.channel))
+                            .map_err(|e| Error::write(&address, e))?;
+                        Some((line, address))
+                    }
+                    None => None,
+                };
                 crate::template::graph(
                     &mut g,
                     t,
@@ -600,6 +612,9 @@ impl Media {
                     font.parent().unwrap_or(Path::new(".")),
                     &cuts,
                     beats,
+                    outro_files
+                        .as_ref()
+                        .map(|(l, a)| (l.as_path(), a.as_path())),
                 );
                 g
             }
