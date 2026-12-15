@@ -149,14 +149,17 @@ the camera or reacts, a \"face\"; on the game's peak, a \"zoom\"; on a jump scar
 Name the punch line: the few words said in the clip that make it (the punchline, the cry, \
 the verdict, the confession, the line people would quote), as they are said, at most 8 \
 words, and the second they start. It is written big on screen as it is said, so pick a \
-line that lands on its own; null when no line stands out (a clip that is all action).
+line that lands on its own; null when no line stands out (a clip that is all action). \
+Give also up to 4 keywords: single words said in the clip that carry it (a name, a number, \
+the key noun or verb, never \"le\", \"je\", \"c'est\"), as said; they are coloured in the \
+captions.
 
 Answer with JSON only:
 {\"keep\": true|false, \"segments\": [[\"mm:ss.s\", \"mm:ss.s\"]], \"hook\": \"…\", \
 \"open_on_peak\": true|false, \
 \"effects\": [{\"kind\": \"zoom|face|cam|scare\", \"at\": \"mm:ss.s\", \"until\": \"mm:ss.s\", \"size\": 0.35-0.95}], \
 \"beats\": {\"setup\": \"mm:ss.s\", \"payoff\": \"mm:ss.s\", \"reaction_end\": \"mm:ss.s\"}, \
-\"punch\": {\"at\": \"mm:ss.s\", \"text\": \"…\"} or null, \
+\"punch\": {\"at\": \"mm:ss.s\", \"text\": \"…\"} or null, \"keywords\": [\"…\"], \
 \"scores\": {\"hook\": 0-10, \"story\": 0-10, \"emotion\": 0-10, \"alone\": 0-10}, \
 \"why\": \"one sentence: the story, or why it is dropped\"}
 Times are those of the video, as in the transcript and on the frames. The hook is the line \

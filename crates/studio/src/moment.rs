@@ -57,6 +57,10 @@ pub struct Moment {
     /// The line that makes the clip (the punchline, the cry), shown big when it is said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub punch: Option<Punch>,
+    /// Words of the clip that carry it (a name, a number, the key word): in colour in the
+    /// captions whenever they show.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
 }
 
 /// A line said in the clip, written big on screen as it is said: the key point a viewer
@@ -67,6 +71,9 @@ pub struct Punch {
     pub at: f64,
     pub text: String,
 }
+
+/// Words in colour in a clip's captions, at most: more and none stands out.
+pub const KEYWORDS: usize = 4;
 
 /// The longest punch line shown: past it, it is a sentence, not a punch.
 pub const PUNCH_WORDS: usize = 8;
@@ -220,6 +227,7 @@ pub struct Story {
     pub tease: Option<f64>,
     /// The line that makes the clip, to show big.
     pub punch: Option<Punch>,
+    pub keywords: Vec<String>,
 }
 
 impl Story {
@@ -272,6 +280,18 @@ pub fn parse_story(answer: &str) -> Option<Story> {
             .filter(|&open| open)
             .and_then(|_| v.get("beats")?.get("payoff"))
             .and_then(time),
+        keywords: v
+            .get("keywords")
+            .and_then(Value::as_array)
+            .map(|l| {
+                l.iter()
+                    .filter_map(Value::as_str)
+                    .map(|k| k.trim().to_owned())
+                    .filter(|k| !k.is_empty() && !k.contains(' '))
+                    .take(KEYWORDS)
+                    .collect()
+            })
+            .unwrap_or_default(),
         punch: v.get("punch").and_then(|p| {
             Some(Punch {
                 at: time(p.get("at")?)?,
@@ -307,6 +327,7 @@ impl Teaser {
                 effects: vec![],
                 tease: None,
                 punch: None,
+                keywords: vec![],
             }
             .validated(duration, min, max)
         };
@@ -594,6 +615,7 @@ fn moment(v: &Value) -> Option<Moment> {
             .unwrap_or_default(),
         tease: None,
         punch: None,
+        keywords: vec![],
     })
 }
 
@@ -857,6 +879,7 @@ mod tests {
         let m = Moment {
             tease: None,
             punch: None,
+            keywords: vec![],
             segments: vec![
                 Segment {
                     start: 40.0,
@@ -905,6 +928,7 @@ mod tests {
         let a = Moment {
             tease: None,
             punch: None,
+            keywords: vec![],
             segments: vec![Segment {
                 start: 0.0,
                 end: 30.0,

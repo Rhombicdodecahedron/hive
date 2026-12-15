@@ -444,6 +444,23 @@ pub fn punch_event(p: &PunchShown, layout: &Layout, style: &str) -> String {
     )
 }
 
+/// Red, for the words that carry the clip.
+pub const KEYWORD: &str = "&H4040FF&";
+
+/// A caption step with the clip's keywords in red wherever they show.
+pub fn keywords_in(mut s: Step, keywords: &[String]) -> Step {
+    if keywords.is_empty() {
+        return s;
+    }
+    let wanted: Vec<String> = keywords.iter().map(|k| crate::words::plain(k)).collect();
+    for w in &mut s.words {
+        if wanted.contains(&crate::words::plain(w)) {
+            *w = format!("{{\\c{KEYWORD}}}{w}{{\\c}}");
+        }
+    }
+    s
+}
+
 /// The first style an ASS file defines, for a line added to it.
 pub fn first_style(ass: &str) -> Option<&str> {
     ass.lines()
@@ -674,6 +691,15 @@ mod tests {
             first_style("Style: Plate,Archivo\nStyle: Cap,x"),
             Some("Plate")
         );
+        let s = Step {
+            t0: 0.0,
+            t1: 1.0,
+            words: vec!["IL".into(), "VOLE".into(), "300 000€,".into()],
+            voice: None,
+        };
+        let s = keywords_in(s, &["vole".into(), "300".into()]);
+        assert_eq!(s.words[1], "{\\c&H4040FF&}VOLE{\\c}");
+        assert_eq!(s.words[0], "IL");
     }
 
     fn w(text: &str, s: f64, e: f64) -> Word {

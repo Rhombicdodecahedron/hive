@@ -3,6 +3,15 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.18.0 (2026-12-15)
+
+- The words that carry a clip (a name, a number, the key word, up to 4, picked with the
+  story) are in red in the captions wherever they show.
+- Captions leave out hesitations ("euh", "hum", "uh"); the voice keeps them.
+- `studio.vocabulary = ["skeesox", "Schedule I"]` (or `--vocabulary`): names a transcriber
+  can't know are spelt that way in the captions, a word one or two letters off taking the
+  spelling.
+
 ## 0.17.1 (2026-12-15)
 
 - A teaser is looked at before it is made, on frames of both parts: left out when part 2

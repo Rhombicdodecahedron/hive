@@ -253,6 +253,91 @@ pub fn settle(segments: &[Segment], words: &[Word], tail: f64, duration: f64) ->
         .collect()
 }
 
+/// Hesitations that carry nothing: not shown in the captions (the voice keeps them).
+const HESITATIONS: &[&str] = &[
+    "euh", "heu", "euuh", "heuu", "hum", "hmm", "mmh", "uh", "um", "uhm", "erm",
+];
+
+/// A word as compared: lower case, no accents, no punctuation around it.
+pub fn plain(w: &str) -> String {
+    w.trim_matches(|c: char| !c.is_alphanumeric())
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'â' | 'ä' | 'á' => 'a',
+            'ç' => 'c',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' | 'í' => 'i',
+            'ô' | 'ö' | 'ó' => 'o',
+            'ù' | 'û' | 'ü' | 'ú' => 'u',
+            c => c,
+        })
+        .collect()
+}
+
+/// The captions leave out "euh", "hum" and the like.
+pub fn drop_fillers(words: &mut Vec<Word>) {
+    words.retain(|w| !HESITATIONS.contains(&plain(&w.w).as_str()));
+}
+
+fn edits(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for j in 0..b.len() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != b[j]))
+                .min(row[j] + 1)
+                .min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
+/// Names a transcriber can't know (a streamer's, a game's, a city's) spelt as the account
+/// wants them: a word one letter off, two on a word of six ("skisox" for "skeesox"), takes the
+/// spelling, the punctuation around it kept.
+pub fn spell(words: &mut [Word], vocabulary: &[String]) {
+    if vocabulary.is_empty() {
+        return;
+    }
+    let known: Vec<(String, &str)> = vocabulary
+        .iter()
+        .flat_map(|v| v.split_whitespace())
+        .map(|v| (plain(v), v))
+        .collect();
+    for w in words.iter_mut() {
+        let p = plain(&w.w);
+        let n = p.chars().count();
+        if n < 4 {
+            continue;
+        }
+        let most = match n {
+            10.. => 3,
+            6.. => 2,
+            _ => 1,
+        };
+        if let Some((_, right)) = known
+            .iter()
+            .filter(|(k, _)| k.chars().count().abs_diff(n) <= most)
+            .map(|(k, v)| (edits(&p, k), v))
+            .filter(|(d, _)| *d <= most)
+            .min_by_key(|(d, _)| *d)
+        {
+            let start = w.w.find(|c: char| c.is_alphanumeric()).unwrap_or(0);
+            let end =
+                w.w.rfind(|c: char| c.is_alphanumeric())
+                    .map_or(w.w.len(), |i| {
+                        i + w.w[i..].chars().next().map_or(1, char::len_utf8)
+                    });
+            w.w = format!("{}{}{}", &w.w[..start], right, &w.w[end..]);
+        }
+    }
+}
+
 /// Spoken numbers after a name in capitals become digits: "GTA cinq" → "GTA 5".
 pub fn fix_numbers(words: &mut [Word]) {
     const NUMBERS: &[(&str, &str)] = &[
@@ -429,5 +514,41 @@ mod loop_tests {
         );
         assert_eq!(looped_share(&words), 0.0);
         assert_eq!(unlooped(&words), words);
+    }
+}
+
+#[cfg(test)]
+mod spelling_tests {
+    use super::{Word, drop_fillers, spell};
+
+    #[test]
+    fn hesitations_go_and_names_take_the_accounts_spelling() {
+        let w = |t: &str| Word {
+            w: t.into(),
+            s: 0.0,
+            e: 0.1,
+            speaker: None,
+        };
+        let mut words = vec![
+            w("Euh,"),
+            w("skisox"),
+            w("joue"),
+            w("à"),
+            w("Shedule"),
+            w("hum"),
+        ];
+        drop_fillers(&mut words);
+        spell(&mut words, &["skeesox".into(), "Schedule".into()]);
+        let said: Vec<&str> = words.iter().map(|w| w.w.as_str()).collect();
+        assert_eq!(said, vec!["skeesox", "joue", "à", "Schedule"]);
+        let mut close = vec![w("«chose»")];
+        spell(&mut close, &["choix".into()]);
+        assert_eq!(
+            close[0].w, "«chose»",
+            "two letters off a short word is another word"
+        );
+        let mut kept = vec![w("Skisox,")];
+        spell(&mut kept, &["skeesox".into()]);
+        assert_eq!(kept[0].w, "skeesox,");
     }
 }

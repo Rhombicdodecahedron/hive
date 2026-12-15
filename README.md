@@ -230,6 +230,10 @@ written big over the game as it is said, popping in, the captions it repeats hid
 `NN-story-part2.mp4`: part 1 builds the stakes and stops right before the outcome, part 2
 replays its last seconds and shows it. Clipdeck posts part 2 only after part 1.
 
+The words that carry a clip (a name, a number, the key word) are in red in its captions;
+hesitations ("euh", "hum") are left out of them. `vocabulary = ["skeesox", "Schedule I"]`
+spells names the transcriber can't know as you want them, whatever it heard.
+
 On a stream, the chat's reactions reach the LLM as people writing (one spammer isn't the
 chat), how far above the usual of that hour, and what kind of reaction it was (laughing,
 shock, hype, asking for a clip), read from French and English words and emotes.

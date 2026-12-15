@@ -62,6 +62,10 @@ pub enum ClipsAction {
         /// stops right before the outcome, part 2 shows it (studio.teasers).
         #[arg(long)]
         teasers: Option<usize>,
+        /// Names the captions spell this way, comma-separated ("skeesox,Schedule I"), on top of
+        /// studio.vocabulary.
+        #[arg(long)]
+        vocabulary: Option<String>,
         /// A stream's clips: the Twitch channel, named at the start and to follow at the end
         /// (with its camera from --webcam or --cams).
         #[arg(long)]
@@ -132,7 +136,8 @@ fn open(home: &Home) -> Result<(Studio, Options)> {
         eprintln!("hive: {note}");
     }
     let studio = Studio::new(home.studio_dir(), settings.llm()?, settings.transcriber()?)
-        .with_clip_transcriber(settings.clip_transcriber()?);
+        .with_clip_transcriber(settings.clip_transcriber()?)
+        .with_vocabulary(settings.vocabulary.clone());
     Ok((studio, settings.options()))
 }
 
@@ -167,6 +172,7 @@ fn moment_from(segments: &str, hook: &str, caption: &str) -> Result<Moment> {
     Ok(Moment {
         tease: None,
         punch: None,
+        keywords: vec![],
         segments: parse_segments(segments)?,
         hook: hook.trim().to_owned(),
         caption: caption.trim().to_owned(),
@@ -279,6 +285,7 @@ pub fn run(action: ClipsAction) -> Result<()> {
             keep_dark,
             no_punchline,
             teasers,
+            vocabulary,
             stream,
             webcam,
             cams,
@@ -304,6 +311,18 @@ pub fn run(action: ClipsAction) -> Result<()> {
                     follow.as_deref(),
                     &say,
                 )?
+            };
+            let studio = match vocabulary {
+                Some(v) => {
+                    let mut words = studio.vocabulary().to_vec();
+                    words.extend(
+                        v.split(',')
+                            .map(|w| w.trim().to_owned())
+                            .filter(|w| !w.is_empty()),
+                    );
+                    studio.with_vocabulary(words)
+                }
+                None => studio,
             };
             let studio = studio.with_stream(look).with_template(template);
             let out = out.unwrap_or_else(|| default_out(&video));

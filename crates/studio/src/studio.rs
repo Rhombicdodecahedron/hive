@@ -138,6 +138,8 @@ pub struct Studio {
     /// Transcribes each clip's parts again for the words shown on it.
     clip_transcriber: Option<Box<dyn Transcriber>>,
     layout: Layout,
+    /// Names spelt as the account wants them in the captions.
+    vocabulary: Vec<String>,
 }
 
 impl Studio {
@@ -153,6 +155,7 @@ impl Studio {
             transcriber,
             clip_transcriber: None,
             layout: Layout::default(),
+            vocabulary: Vec::new(),
         }
     }
 
@@ -170,6 +173,17 @@ impl Studio {
 
     /// Once the moments are picked, each clip's parts transcribed again with `t`: a cheap
     /// first pass to find the moments, a better one only where it shows.
+    pub fn vocabulary(&self) -> &[String] {
+        &self.vocabulary
+    }
+
+    /// Names (a streamer's, a game's) the captions spell this way, whatever the transcriber
+    /// heard.
+    pub fn with_vocabulary(mut self, words: Vec<String>) -> Self {
+        self.vocabulary = words;
+        self
+    }
+
     pub fn with_clip_transcriber(mut self, t: Option<Box<dyn Transcriber>>) -> Self {
         self.clip_transcriber = t;
         self
@@ -832,6 +846,7 @@ impl Studio {
             } else {
                 None
             };
+            better.keywords = story.keywords.clone();
             // the second look's scores rank the clips; a first pass score is out of 10 too
             better.score = story.score().unwrap_or(better.score);
             if !story.segments.is_empty() {
@@ -1373,6 +1388,8 @@ impl Studio {
         }
         let mut words = words.to_vec();
         words::fix_numbers(&mut words);
+        words::drop_fillers(&mut words);
+        words::spell(&mut words, &self.vocabulary);
         if let Some(dir) = out.parent() {
             fs::create_dir_all(dir).map_err(|e| Error::write(dir, e))?;
         }
@@ -1410,6 +1427,7 @@ impl Studio {
             &layout,
             &beats,
             punch.as_ref(),
+            &m.keywords,
             out,
         )?;
         let seconds = self.media.duration(out)?;
@@ -1743,6 +1761,7 @@ mod tests {
         Moment {
             tease: None,
             punch: None,
+            keywords: vec![],
             segments: segs
                 .iter()
                 .map(|&(start, end)| Segment { start, end })

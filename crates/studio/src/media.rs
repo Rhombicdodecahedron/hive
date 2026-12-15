@@ -426,6 +426,7 @@ impl Media {
         layout: &Layout,
         beats: &[crate::template::Beat],
         punch: Option<&render::PunchShown>,
+        keywords: &[String],
         out: &Path,
     ) -> Result<()> {
         if segments.is_empty() {
@@ -459,6 +460,7 @@ impl Media {
             render::caption_steps(words, segments, layout)
                 .into_iter()
                 .filter(|s| punch.is_none_or(|p| !p.hides(s)))
+                .map(|s| render::keywords_in(s, keywords))
                 .collect(),
             layout,
         );

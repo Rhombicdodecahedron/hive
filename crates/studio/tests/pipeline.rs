@@ -371,6 +371,7 @@ fn a_streams_clip_has_its_webcam_on_top_and_ends_on_the_channel() {
     let m = hive_studio::Moment {
         tease: None,
         punch: None,
+        keywords: vec![],
         segments: vec![hive_studio::Segment {
             start: 5.0,
             end: 15.0,
@@ -418,6 +419,7 @@ fn a_clip_that_opens_on_its_peak_plays_it_first_then_the_story() {
     let m = hive_studio::Moment {
         tease: Some(12.0),
         punch: None,
+        keywords: vec![],
         segments: vec![hive_studio::Segment {
             start: 4.0,
             end: 14.0,
@@ -461,6 +463,7 @@ fn two_creators_cameras_go_on_top_and_nothing_is_added_at_the_end() {
     let m = hive_studio::Moment {
         tease: None,
         punch: None,
+        keywords: vec![],
         segments: vec![hive_studio::Segment {
             start: 5.0,
             end: 15.0,
@@ -588,6 +591,7 @@ fn a_clip_follows_its_template() {
     let m = hive_studio::Moment {
         tease: None,
         punch: None,
+        keywords: vec![],
         // two parts: a cut at 5 s of the clip, and every effect
         segments: vec![
             hive_studio::Segment {
@@ -704,6 +708,7 @@ fn a_dark_game_lit_by_a_lamp_is_kept_a_black_screen_isnt_unless_asked() {
     let moment = |a: f64, b: f64| Moment {
         tease: None,
         punch: None,
+        keywords: vec![],
         segments: vec![Segment { start: a, end: b }],
         hook: "h".into(),
         caption: String::new(),

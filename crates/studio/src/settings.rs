@@ -65,6 +65,9 @@ pub struct Settings {
     pub punchline: Option<bool>,
     /// Stories told over two clips on top of the others (0, the default: none).
     pub teasers: Option<usize>,
+    /// Names the captions spell this way (a streamer's, a game's), whatever was heard.
+    #[serde(default)]
+    pub vocabulary: Vec<String>,
     /// Keys of the table that are none of the above, a typo most often: said, then ignored.
     #[serde(flatten, skip_serializing)]
     pub unknown: std::collections::BTreeMap<String, serde_json::Value>,
