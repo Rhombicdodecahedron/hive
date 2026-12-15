@@ -160,6 +160,16 @@ sound_pill = 'new UiSelector().resourceIdMatches(".*:id/tv_top_text")'
 # a tap takes it off, the pill says "Add sound" again.
 sound_remove = 'new UiSelector().description("Close")'
 next = 'new UiSelector().text("Next")'
+# Words on the video: the editor's Text tool (right column) opens a box and a toolbar whose
+# style button (also "Text", not clickable) turns through four looks; hive wants the white box,
+# the one people read on TikTok. TikTok keeps the last look chosen, and the XML doesn't say
+# which is on: it is seen on the button itself, white at these two spots (fractions of its box,
+# either side of its "A") only in the white box look. Done puts the words on the video.
+text_tool = 'new UiSelector().description("Text").clickable(true)'
+text_box = 'new UiSelector().className("android.widget.EditText")'
+text_style = 'new UiSelector().description("Text").clickable(false)'
+text_style_spots = [[0.3, 0.53], [0.7, 0.53]]
+text_done = 'new UiSelector().text("Done")'
 # The sounds sheet's tabs; its search is the unlabelled icon right of the last one.
 sound_tab = 'new UiSelector().text("Recent")'
 icon_button = 'new UiSelector().className("android.widget.ImageView").clickable(true)'

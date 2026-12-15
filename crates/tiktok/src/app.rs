@@ -148,6 +148,11 @@ pub struct Editor {
     pub results_list: String,
     pub nested_list: String,
     pub use_spot: (f64, f64),
+    pub text_tool: String,
+    pub text_box: String,
+    pub text_style: String,
+    pub text_style_spots: Vec<(f64, f64)>,
+    pub text_done: String,
 }
 
 fn sound_remove() -> String {

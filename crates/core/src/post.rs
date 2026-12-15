@@ -97,6 +97,10 @@ pub struct Post {
     /// Search TikTok's sounds for this and use the first result.
     #[serde(default)]
     pub sound: Option<String>,
+    /// Words put on the video in TikTok's own editor (its Text tool, white box style), not
+    /// burnt in beforehand: campaigns ask for it. Lines split on "\n".
+    #[serde(default)]
+    pub text: Option<String>,
     #[serde(default)]
     pub visibility: Visibility,
     /// Fill everything in but leave Post for a person to tap.

@@ -7,7 +7,7 @@
 //!   POST   /api/phones/{serial}/setup      install the UI server                  → job
 //!   POST   /api/phones/{serial}/wake|sleep
 //!   GET    /api/phones/{serial}/screen.png
-//!   POST   /api/posts                      post now: {account, files, caption…}  → job
+//!   POST   /api/posts                      post now: {account, files, caption, text?…} → job
 //!   POST   /api/accounts/{account}/profile {name?, username?, bio?, photo?, draft?}: change
 //!                                          them (photo: a path, from /api/uploads); none: read → job
 //!   POST   /api/accounts/{account}/video   {nth? | caption? | all?, visibility | delete, draft?}:
@@ -89,6 +89,8 @@ struct PostRequest {
     #[serde(default)]
     sound: Option<String>,
     #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
     visibility: Option<String>,
     #[serde(default)]
     draft: bool,
@@ -106,6 +108,7 @@ impl PostRequest {
             caption: self.caption.clone(),
             title: self.title.clone(),
             sound: self.sound.clone().filter(|s| !s.trim().is_empty()),
+            text: self.text.clone().filter(|t| !t.trim().is_empty()),
             visibility: match &self.visibility {
                 Some(v) => v.parse()?,
                 None => Visibility::Everyone,

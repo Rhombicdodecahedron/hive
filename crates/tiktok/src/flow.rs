@@ -2347,6 +2347,116 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
 
     /// Sound, Next, title, description and who can see it. A step that fails is a problem for a
     /// person to finish; once the phone stops answering, the rest is skipped.
+    /// The words on the video with TikTok's Text tool, in the white box look. Anything that
+    /// doesn't go is a problem: the post isn't posted without its words.
+    fn text_step(&mut self, report: &mut PostReport, words: &str) -> Result<()> {
+        let (t, e) = (self.app.timeouts.clone(), self.app.editor.clone());
+        let Some(tool) = self.find1(&e.text_tool, t.field)? else {
+            report
+                .problems
+                .push("the editor's Text tool wasn't there: add the text yourself".into());
+            return Ok(());
+        };
+        (self.say)("putting the text on the video");
+        self.tap(&tool)?;
+        let Some(field) = self.find1(&e.text_box, t.field)? else {
+            report
+                .problems
+                .push("the Text tool's box didn't open: add the text yourself".into());
+            return Ok(());
+        };
+        let words = wrapped(words.trim(), TEXT_LINE);
+        self.ui.set_text(&field, &words)?;
+        if !self.white_box_look()? {
+            report.notes.push(
+                "the text's white box look couldn't be told on the phone: it has the last look used"
+                    .into(),
+            );
+        }
+        let Some(done) = self.find1(&e.text_done, t.field)? else {
+            report
+                .problems
+                .push("no Done for the text: finish it yourself".into());
+            return Ok(());
+        };
+        self.tap(&done)?;
+        // back on the editor with the words on the video
+        let first = words
+            .trim()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        let shown = self.find(
+            &[Selector::XPath(format!(
+                "//*[starts-with(@text, {})]",
+                xpath_literal(&first)
+            ))],
+            t.field,
+        )?;
+        if shown.is_none() || self.find1(&e.next, t.field)?.is_none() {
+            report
+                .problems
+                .push("the text didn't show on the video after Done: check the editor".into());
+            return Ok(());
+        }
+        report.notes.push("text put on the video".into());
+        Ok(())
+    }
+
+    /// Turn the style button until the white box look is on (four looks, kept from last time).
+    /// False when it can't be told.
+    fn white_box_look(&mut self) -> Result<bool> {
+        let e = self.app.editor.clone();
+        let Some(button) = self.find1(&e.text_style, self.app.timeouts.field)? else {
+            return Ok(false);
+        };
+        let r = self.ui.rect(&button)?;
+        let (w, _) = self.ui.screen_size()?;
+        // the button animates as it changes: white twice in a row, a moment apart, is the box
+        let mut white_in_a_row = 0;
+        for _ in 0..12 {
+            let mut white = !e.text_style_spots.is_empty();
+            for (fx, fy) in &e.text_style_spots {
+                let x = r.x + (r.width as f64 * fx) as i32;
+                let y = r.y + (r.height as f64 * fy) as i32;
+                white &= self
+                    .pixel(x, y, w)?
+                    .is_some_and(|p| p.iter().all(|c| *c >= 230));
+            }
+            if white {
+                white_in_a_row += 1;
+                if white_in_a_row == 2 {
+                    return Ok(true);
+                }
+                thread::sleep(Duration::from_millis(400));
+                continue;
+            }
+            white_in_a_row = 0;
+            self.tap(&button)?;
+            thread::sleep(Duration::from_millis(900));
+        }
+        Ok(false)
+    }
+
+    /// One pixel of the screen (red, green, blue), read on the phone: `screencap`'s raw output
+    /// is a 16-byte header then 4 bytes a pixel, row by row.
+    fn pixel(&self, x: i32, y: i32, width: i32) -> Result<Option<[u8; 3]>> {
+        let at = 16 + (i64::from(y) * i64::from(width) + i64::from(x)) * 4 + 1;
+        let out = self.dev.shell(&format!(
+            "screencap | tail -c +{at} | head -c 4 | od -An -tu1"
+        ))?;
+        let n: Vec<u8> = out
+            .split_whitespace()
+            .filter_map(|v| v.parse().ok())
+            .collect();
+        Ok(match n[..] {
+            [r, g, b, _] => Some([r, g, b]),
+            _ => None,
+        })
+    }
+
     fn fill_editor(&mut self, report: &mut PostReport, post: &Post) -> Result<()> {
         let (t, e, ps) = (
             self.app.timeouts.clone(),
@@ -2388,6 +2498,12 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                     }
                     Ok(())
                 }),
+            ));
+        }
+        if let Some(words) = post.text.clone().filter(|w| !w.trim().is_empty()) {
+            steps.push((
+                "put the text on the video",
+                Box::new(move |me, r| me.text_step(r, &words)),
             ));
         }
         let next_sel = e.next.clone();
@@ -2550,6 +2666,41 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
 
 /// The "@handle" of the Profile tab's label. TikTok draws icons inside the label (read as
 /// U+FFFC, the object replacement character), so only what can be part of a handle is kept.
+/// Characters a line of words on the video holds: TikTok wraps at nearly the whole width, into
+/// the right side its buttons cover once posted; shorter lines stay in the middle.
+const TEXT_LINE: usize = 20;
+
+/// `text` with each of its lines broken between words to at most `max` characters.
+fn wrapped(text: &str, max: usize) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let mut cur = String::new();
+        for word in line.split_whitespace() {
+            if !cur.is_empty() && cur.chars().count() + 1 + word.chars().count() > max {
+                out.push(std::mem::take(&mut cur));
+            }
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(word);
+        }
+        out.push(cur);
+    }
+    out.join("\n")
+}
+
+/// A string as an XPath literal, whatever quotes it holds.
+fn xpath_literal(s: &str) -> String {
+    if !s.contains('\'') {
+        format!("'{s}'")
+    } else if !s.contains('"') {
+        format!("\"{s}\"")
+    } else {
+        let parts: Vec<String> = s.split('\'').map(|p| format!("'{p}'")).collect();
+        format!("concat({})", parts.join(", \"'\", "))
+    }
+}
+
 fn label_handle(raw: &str) -> String {
     let s = raw.trim_start();
     let (at, rest) = s.strip_prefix('@').map_or(("", s), |r| ("@", r));
@@ -2582,6 +2733,18 @@ fn scroll_area(w: i32, h: i32) -> Rect {
 
 #[cfg(test)]
 mod label_tests {
+    #[test]
+    fn words_on_the_video_break_into_short_lines() {
+        assert_eq!(
+            super::wrapped(
+                "Modeling in Roblox is hard 😞\n(so i use claude + forgegui mcp)",
+                20
+            ),
+            "Modeling in Roblox\nis hard 😞\n(so i use claude +\nforgegui mcp)"
+        );
+        assert_eq!(super::wrapped("One prompt.", 20), "One prompt.");
+    }
+
     #[test]
     fn the_label_keeps_only_the_handle() {
         assert_eq!(super::label_handle("@gta6moments\u{fffc}"), "@gta6moments");

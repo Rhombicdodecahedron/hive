@@ -158,6 +158,13 @@ struct FakeTikTok {
     no_make_private: bool,
     /// Finding looks in every window: the long press menu is a window of its own.
     all_windows: bool,
+    /// The editor's Text tool open, what its box holds, its look (shared with the device), and
+    /// the words put on the video.
+    text_open: bool,
+    text_typed: String,
+    look: Rc<Cell<u8>>,
+    overlay: Option<String>,
+    no_text_tool: bool,
 }
 
 impl FakeTikTok {
@@ -228,6 +235,11 @@ impl FakeTikTok {
             long_menu: None,
             no_make_private: false,
             all_windows: false,
+            text_open: false,
+            text_typed: String::new(),
+            look: Rc::new(Cell::new(1)),
+            overlay: None,
+            no_text_tool: false,
         }
     }
 
@@ -305,6 +317,14 @@ impl Ui for FakeTikTok {
     ) -> Result<Vec<ElementId>> {
         use Screen::*;
         let s = match selector {
+            Selector::XPath(x) if x.contains("starts-with(@text") => {
+                let shown = self.screen == Screen::Editor
+                    && !self.text_open
+                    && self.overlay.as_ref().is_some_and(|o| {
+                        x.contains(&format!("'{}'", o.lines().next().unwrap_or_default()))
+                    });
+                return Ok(if shown { ids(&["overlay"]) } else { vec![] });
+            }
             Selector::XPath(x) if x.contains("Make private") => {
                 return Ok(
                     if self.long_menu.is_some() && !self.no_make_private && self.all_windows {
@@ -328,6 +348,17 @@ impl Ui for FakeTikTok {
             return Ok((0..self.gallery)
                 .map(|i| ElementId(format!("circle:{i}")))
                 .collect());
+        }
+        if self.text_open {
+            return Ok(if s.contains("EditText") {
+                ids(&["text_box"])
+            } else if s.contains("description(\"Text\").clickable(false)") {
+                ids(&["text_style"])
+            } else if s.contains("text(\"Done\")") {
+                ids(&["text_done"])
+            } else {
+                vec![]
+            });
         }
         if self.delete_dialog {
             return Ok(if s.contains("delete.*[?]") {
@@ -516,6 +547,9 @@ impl Ui for FakeTikTok {
             }
             Picker if s.contains("GridView") => ids(&["grid"]),
             Picker if s.contains("Next (") && !self.picked.is_empty() => ids(&["next_picker"]),
+            Editor if s.contains("description(\"Text\").clickable(true)") && !self.no_text_tool => {
+                ids(&["text_tool"])
+            }
             Editor if s.contains("tv_top_text") => ids(&["pill"]),
             Editor if s.contains("description(\"Close\")") => {
                 // the editor's own close, top left, and the sound's ✕ beside the pill
@@ -656,6 +690,12 @@ impl Ui for FakeTikTok {
                 height: 108,
             },
             "tile_picture" => Self::cell(3),
+            "text_style" => Rect {
+                x: 540,
+                y: 180,
+                width: 108,
+                height: 108,
+            },
             c if c.starts_with("pv:") => Self::visibility_line(&c[3..]),
             "radio" => {
                 let line = Self::visibility_line(self.playing_visibility());
@@ -695,6 +735,15 @@ impl Ui for FakeTikTok {
         use Screen::*;
         match el.0.as_str() {
             "sound_x" => self.auto_sound = None,
+            "text_tool" => {
+                self.text_open = true;
+                self.text_typed.clear();
+            }
+            "text_style" => self.look.set((self.look.get() + 1) % 4),
+            "text_done" => {
+                self.overlay = Some(self.text_typed.clone());
+                self.text_open = false;
+            }
             "editor_close" => panic!("the editor's own close leaves the post"),
             "name_btn" => {
                 self.screen = Switcher;
@@ -868,6 +917,7 @@ impl Ui for FakeTikTok {
             }
             "title" => self.title = text.into(),
             "bio_field" => self.bio_typed = Some(text.into()),
+            "text_box" => self.text_typed = text.into(),
             "field_box" => self.field_typed = Some(text.into()),
             "email_field" => self.email = text.into(),
             "code_field" if text == self.mailed.0 => {
@@ -1082,6 +1132,9 @@ struct FakeDevice {
     packages: String,
     /// A screen reader was on a moment: the analysis declares its words from then on.
     revealed: Rc<Cell<bool>>,
+    /// The Text tool's look, shared with the pretend app: its style button is white at the
+    /// spots hive reads only in the white box look (3).
+    look: Rc<Cell<u8>>,
 }
 
 impl Device for FakeDevice {
@@ -1092,6 +1145,13 @@ impl Device for FakeDevice {
         self.calls.borrow_mut().push(script.into());
         if script.contains("accessibility_enabled 1") {
             self.revealed.set(true);
+        }
+        if script.starts_with("screencap | tail") {
+            return Ok(if self.look.get() == 3 {
+                " 255 255 255 255".into()
+            } else {
+                "  20  20  20 255".into()
+            });
         }
         Ok(if script.contains("input_method") {
             "0".into()
@@ -1137,6 +1197,7 @@ fn post(account: &str, media: Media) -> Post {
         caption: "GTA 5 vs GTA 6 ✈️\n#gta6 #lasalle".into(),
         title: Some("Les avions".into()),
         sound: None,
+        text: None,
         visibility: Visibility::Friends,
         draft: false,
     }
@@ -1148,6 +1209,7 @@ fn device() -> FakeDevice {
         calls: RefCell::new(vec![]),
         packages: String::new(),
         revealed: Rc::new(Cell::new(false)),
+        look: Rc::new(Cell::new(0)),
     }
 }
 
@@ -1993,4 +2055,42 @@ fn the_newest_video_goes_private_from_the_grids_long_press_menu() {
     assert!(ui.drags > 0, "through the Share sheet");
     assert_eq!(ui.private_videos.len(), 2);
     assert_eq!(ui.videos.len(), 1);
+}
+
+#[test]
+fn the_words_go_on_the_video_in_the_white_box_look_before_post() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("nosecond.date", &["nosecond.date"]);
+    let mut dev = device();
+    dev.look = ui.look.clone();
+    let mut say = |_: &str| {};
+    let mut p = video("nosecond.date");
+    p.text = Some("Modeling in Roblox is hard 😞\n(so i use claude + forgegui mcp)".into());
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&p)
+        .unwrap();
+    assert!(report.posted && report.problems.is_empty(), "{report:?}");
+    assert_eq!(
+        ui.overlay.as_deref(),
+        Some("Modeling in Roblox\nis hard 😞\n(so i use claude +\nforgegui mcp)"),
+        "short lines, clear of the buttons on the right"
+    );
+    assert_eq!(ui.look.get(), 3, "turned to the white box look");
+}
+
+#[test]
+fn a_post_without_its_words_is_never_posted() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("nosecond.date", &["nosecond.date"]);
+    ui.no_text_tool = true;
+    let mut dev = device();
+    dev.look = ui.look.clone();
+    let mut say = |_: &str| {};
+    let mut p = video("nosecond.date");
+    p.text = Some("one prompt".into());
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&p)
+        .unwrap();
+    assert!(!report.posted && !ui.posted, "{report:?}");
+    assert!(report.problems.iter().any(|p| p.contains("Text tool")));
 }

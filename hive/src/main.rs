@@ -74,6 +74,9 @@ enum Command {
         /// Search TikTok's sounds for this and use the first one.
         #[arg(long)]
         sound: Option<String>,
+        /// Words to put on the video with TikTok's Text tool ("\\n" between lines).
+        #[arg(long)]
+        text: Option<String>,
         /// everyone, friends or only-you.
         #[arg(long, default_value = "everyone")]
         visibility: Visibility,
@@ -319,6 +322,7 @@ fn run(cli: Cli) -> Result<()> {
             caption_file,
             title,
             sound,
+            text,
             visibility,
             draft,
             phone,
@@ -341,6 +345,9 @@ fn run(cli: Cli) -> Result<()> {
                 caption,
                 title,
                 sound,
+                text: text
+                    .map(|t| t.replace("\\n", "\n"))
+                    .filter(|t| !t.trim().is_empty()),
                 visibility,
                 draft,
             };

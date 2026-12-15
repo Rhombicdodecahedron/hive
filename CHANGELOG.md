@@ -3,6 +3,13 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.22.0 (2026-12-16)
+
+- Words on the video, put with TikTok's own Text tool in its white box look (`hive post
+  --text`, `"text"` in the API): what campaigns ask for, instead of words burnt into the edit.
+  Long lines are broken short to stay clear of the buttons on the right. A post whose words
+  couldn't go on isn't posted.
+
 ## 0.21.0 (2026-12-16)
 
 - `hive video` changes who can see one of an account's videos (`--private`, `--friends`,
