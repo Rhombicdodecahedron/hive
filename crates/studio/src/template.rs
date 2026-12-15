@@ -498,8 +498,15 @@ pub fn graph(
     cuts: &[f64],
     beats: &[Beat],
     outro_texts: Option<(&Path, &Path)>,
+    montage: &crate::edit::Montage,
 ) {
     let (w, h) = (layout.width, layout.height);
+    // the montage's punch ins move the game's place only: the template's own zooms, faces
+    // and pictures stay as drawn
+    let game_moves = crate::render::Moves {
+        beats: &[],
+        montage,
+    };
     let cuts: &[f64] = if t.cuts == "none" { &[] } else { cuts };
     let videos: Vec<&Zone> = t.zones.iter().filter(|z| z.picture.is_none()).collect();
     let blur = t.background.is_empty() || t.background == "blur";
@@ -531,7 +538,11 @@ pub fn graph(
         .join("+");
     let size = t.video_size.unwrap_or((1920, 1080));
     let splits = videos.len() + usize::from(blur) + bigs.len() + faces.len();
-    g.push_str(&format!("[vc]split={}", splits.max(1)));
+    g.push_str(&format!(
+        "[vc]{}split={}",
+        crate::render::lift(&game_moves),
+        splits.max(1)
+    ));
     for i in 0..videos.len() {
         g.push_str(&format!("[z{i}src]"));
     }
@@ -577,8 +588,13 @@ pub fn graph(
             .and_then(hex)
             .map(|c| format!(",drawbox=x=0:y=0:w=iw:h=ih:color={c}:t=6"))
             .unwrap_or_default();
+        let moved = if z.name == "cam" {
+            String::new()
+        } else {
+            crate::render::push(&game_moves, pw, ph)
+        };
         g.push_str(&format!(
-            "[z{i}src]{crop}scale={pw}:{ph}:force_original_aspect_ratio=increase,crop={pw}:{ph}{border}[z{i}];"
+            "[z{i}src]{crop}scale={pw}:{ph}:force_original_aspect_ratio=increase,crop={pw}:{ph}{moved}{border}[z{i}];"
         ));
         let prev = if i == 0 {
             "base".to_owned()
@@ -818,6 +834,11 @@ pub fn graph(
         ));
     }
     g.push_str(",fps=30,format=yuv420p[v];");
+    // the montage's sounds, from a kit, replace the template's synthetic ones
+    if !montage.sounds.is_empty() {
+        crate::render::mix(g, &game_moves, end);
+        return;
+    }
     let pad = if end > 0.0 {
         format!("apad=pad_dur={end:.2},")
     } else {
@@ -1412,6 +1433,7 @@ mod tests {
                 size: 0.0,
             }],
             None,
+            &crate::edit::Montage::default(),
         );
         assert!(g.contains("color=c=0x101418:s=1080x1920"), "{g}");
         assert!(
@@ -1449,6 +1471,7 @@ mod tests {
             &[],
             &[],
             Some((Path::new("/tmp/line.txt"), Path::new("/tmp/address.txt"))),
+            &crate::edit::Montage::default(),
         );
         assert!(
             g3.contains("tpad=stop_mode=clone:stop_duration=2.00"),
@@ -1479,6 +1502,7 @@ mod tests {
                 size: 0.8,
             }],
             None,
+            &crate::edit::Montage::default(),
         );
         assert!(g2.contains("split=3[z0src][z1src][face0src]"), "{g2}");
         assert!(

@@ -625,7 +625,7 @@ pub fn closeness(moves: &Moves) -> Option<String> {
 
 /// The moves on a picture `w`×`h` already in place: scaled by `closeness` every frame and
 /// cut back to its size around the middle. Not zoompan: it ignores the timestamps it is given.
-fn push(moves: &Moves, w: u32, h: u32) -> String {
+pub(crate) fn push(moves: &Moves, w: u32, h: u32) -> String {
     let Some(z) = closeness(moves) else {
         return String::new();
     };
@@ -664,7 +664,7 @@ fn face_push(moves: &Moves, w: u32, h: u32) -> String {
 }
 
 /// The game brightened when it is too dark to see on a phone.
-fn lift(moves: &Moves) -> &'static str {
+pub(crate) fn lift(moves: &Moves) -> &'static str {
     if moves.montage.lift {
         "eq=gamma=1.45:brightness=0.03:saturation=1.1,"
     } else {
@@ -699,7 +699,7 @@ fn shake(moves: &Moves, w: u32, h: u32) -> String {
 
 /// The sound: the clip's own (padded under an end card `pad` long), the edit's sounds mixed
 /// under it, loudness at -14 LUFS, into [aout].
-fn mix(g: &mut String, moves: &Moves, pad: f64) {
+pub(crate) fn mix(g: &mut String, moves: &Moves, pad: f64) {
     let pad = if pad > 0.0 {
         format!("apad=pad_dur={pad},")
     } else {

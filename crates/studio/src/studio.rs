@@ -1303,9 +1303,19 @@ impl Studio {
             }
         }
         // the webcam's reactions: where the face moves most, shown big
-        if let Some(st) = &layout.stream
-            && let Some(&cam) = st.webcams.first()
-        {
+        let cam_area = layout
+            .stream
+            .as_ref()
+            .and_then(|st| st.webcams.first().copied())
+            .or_else(|| {
+                layout.template.as_ref().and_then(|t| {
+                    t.zones
+                        .iter()
+                        .find(|z| z.name == "cam" && z.picture.is_none())
+                        .and_then(|z| z.source)
+                })
+            });
+        if let Some(cam) = cam_area {
             let mut motion = Vec::new();
             let mut at = 0.0;
             for s in played {
@@ -1370,16 +1380,17 @@ impl Studio {
                         at += s.len();
                     }
                 }
-                let end_card = layout.stream.as_ref().is_some_and(|s| s.channel.is_some());
-                if end_card {
+                let card = match &layout.template {
+                    Some(t) => t.outro_seconds(),
+                    None if layout.stream.as_ref().is_some_and(|s| s.channel.is_some()) => {
+                        crate::render::END_CARD
+                    }
+                    None => 0.0,
+                };
+                if card > 0.0 {
                     cues.push((length, Cue::End));
                 }
-                let until = length
-                    + if end_card {
-                        crate::render::END_CARD
-                    } else {
-                        0.0
-                    };
+                let until = length + card;
                 let seed = m.hook.bytes().map(usize::from).sum::<usize>();
                 crate::edit::place(kit, &cues, until, seed)
             }
@@ -1722,7 +1733,7 @@ impl Studio {
             }
             played.insert(0, *t);
         }
-        let montage = if self.montage && layout.template.is_none() {
+        let montage = if self.montage {
             self.montage(
                 video,
                 &layout,

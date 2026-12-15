@@ -615,6 +615,7 @@ impl Media {
                     outro_files
                         .as_ref()
                         .map(|(l, a)| (l.as_path(), a.as_path())),
+                    montage,
                 );
                 g
             }
