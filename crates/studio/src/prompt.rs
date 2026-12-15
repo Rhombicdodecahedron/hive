@@ -42,8 +42,9 @@ Shape of a clip:
 story needs: never cut the payoff or the reaction short to make it shorter.
 - Start on the action or the line that sets it up, never on silence or \"so, um\". The \
 first second decides if people stay.
-- Up to 3 parts of the video joined, in order, to cut a dull middle. Keep the end: the \
-payoff and the whole reaction to it, until it settles.
+- One continuous stretch of the video: a viewer sees every jump on the game and loses the \
+thread. Two parts at most, the skip between them a few seconds of dead time. Keep the end: \
+the payoff and the whole reaction to it, until it settles.
 - The hook is the line written on top of the clip: short (under 60 characters), in the \
 video's language, in the words of the audience: \"When you…\", \"X players when…\", \
 \"What happens when…\". No clickbait the clip doesn't deliver, no emoji. Specific beats \
@@ -120,8 +121,11 @@ on silence or small talk. End once the reaction has played out: the scream ends,
 dies down, the last line about it lands; never in the middle of a sentence, a laugh or the \
 action, and never on a goodbye or talk about something else: ending on the reaction lets \
 the clip loop back to its start without a seam. Give it the time it needs: a story cut \
-short loses the viewer more than a few seconds more. Up to 4 parts, in order, to cut what \
-drags between the beats, in the length asked. A clip over 40 seconds needs something new \
+short loses the viewer more than a few seconds more. Keep it one continuous stretch of the \
+video: the viewer sees every jump on the game (the car elsewhere, night fallen, another \
+place) and loses the thread. A second part only to skip a few seconds of dead time (at most \
+12 s skipped) with nothing said after the jump about what was skipped; never a setup \
+fetched from earlier in the video, start earlier instead. In the length asked. A clip over 40 seconds needs something new \
 around its 15th and 30th seconds (a turn, a new problem, a line that raises the stakes), or \
 people leave in the middle: cut toward one. The first line said must not repeat the hook's \
 words a second after they are read.

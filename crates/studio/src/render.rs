@@ -634,6 +634,35 @@ fn push(moves: &Moves, w: u32, h: u32) -> String {
     format!(",scale=w='{sw}':h='{sh}':eval=frame,crop={w}:{h}:x='({sw}-{w})/2':y='({sh}-{h})/2'")
 }
 
+/// How much closer the camera goes on a reaction.
+const FACE_PUSH: f64 = 0.35;
+
+/// The camera on top pushing in on the face during a reaction (the LLM's "face" or "cam", or
+/// where the webcam moved most), quickly, and back on the next frame after it.
+fn face_push(moves: &Moves, w: u32, h: u32) -> String {
+    let terms: Vec<String> = moves
+        .beats
+        .iter()
+        .filter(|b| b.kind == "face" || b.kind == "cam")
+        .take(3)
+        .map(|b| {
+            format!(
+                "between(t,{a:.2},{e:.2})*{FACE_PUSH}*min(1,(t-{a:.2})/0.25)",
+                a = b.from,
+                e = b.to
+            )
+        })
+        .collect();
+    if terms.is_empty() {
+        return String::new();
+    }
+    let z = format!("(1+{})", terms.join("+"));
+    let sw = format!("trunc({w}*{z}/2)*2");
+    let sh = format!("trunc({h}*{z}/2)*2");
+    // up a little from the middle: a face sits in the upper half of a webcam
+    format!(",scale=w='{sw}':h='{sh}':eval=frame,crop={w}:{h}:x='({sw}-{w})/2':y='({sh}-{h})*0.4'")
+}
+
 /// The game brightened when it is too dark to see on a phone.
 fn lift(moves: &Moves) -> &'static str {
     if moves.montage.lift {
@@ -724,20 +753,10 @@ fn stream_graph(
     let n = st.webcams.len();
     let tile = st.tile(layout);
     let length: f64 = segments.iter().map(Segment::len).sum();
-    // the face big on a reaction: the first webcam, over the middle of the screen
-    let faces: Vec<&crate::template::Beat> = moves
-        .beats
-        .iter()
-        .filter(|b| b.kind == "face" || b.kind == "cam")
-        .take(3)
-        .collect();
     g.push_str(&joined(segments));
-    g.push_str(&format!("[vc]split={}", n + 1 + faces.len()));
+    g.push_str(&format!("[vc]split={}", n + 1));
     for i in 0..n {
         g.push_str(&format!("[c{i}src]"));
-    }
-    for k in 0..faces.len() {
-        g.push_str(&format!("[face{k}src]"));
     }
     g.push_str("[gamesrc0];");
     g.push_str(&format!("[gamesrc0]{}null[gamesrc];", lift(moves)));
@@ -752,13 +771,16 @@ fn stream_graph(
             "[c{i}src]crop=iw*{cw:.4}:ih*{ch:.4}:iw*{cx:.4}:ih*{cy:.4},scale={tw}:{cam}:force_original_aspect_ratio=increase,crop={tw}:{cam}[c{i}];"
         ));
     }
+    // a reaction: the camera pushes in on the face where it already is, never a second copy
+    // of it over the game
+    let react = face_push(moves, w, cam);
     if n == 1 {
-        g.push_str("[c0]null[cam];");
+        g.push_str(&format!("[c0]null{react}[cam];"));
     } else {
         for i in 0..n {
             g.push_str(&format!("[c{i}]"));
         }
-        g.push_str(&format!("hstack=inputs={n}[cam];"));
+        g.push_str(&format!("hstack=inputs={n}{react}[cam];"));
     }
     // the cameras are already on top: blurred out of the game below, never twice the face
     let mut src = "gamesrc".to_owned();
@@ -774,31 +796,6 @@ fn stream_graph(
          [cam][game]vstack=inputs=2",
         push = push(moves, w, game),
     ));
-    if !faces.is_empty() {
-        g.push_str("[stacked];");
-        let mut last = "stacked".to_owned();
-        let [cx, cy, cw, ch] = st.webcams[0];
-        for (k, b) in faces.iter().enumerate() {
-            let share = if b.kind == "cam" {
-                0.5
-            } else {
-                b.size.clamp(0.35, 0.95)
-            };
-            let fh = ((share * f64::from(h)) as u32) / 2 * 2;
-            g.push_str(&format!(
-                "[face{k}src]crop=iw*{cw:.4}:ih*{ch:.4}:iw*{cx:.4}:ih*{cy:.4},scale={w}:{fh}:force_original_aspect_ratio=increase,crop={w}:{fh},\
-                 drawbox=x=0:y=0:w=iw:h=ih:color=white:t=6,format=yuva420p,\
-                 fade=t=in:st={a:.2}:d=0.2:alpha=1,fade=t=out:st={o:.2}:d=0.25:alpha=1[face{k}];\
-                 [{last}][face{k}]overlay=0:{fy}:enable='between(t,{a:.2},{e:.2})'[lf{k}];",
-                a = b.from,
-                o = (b.to - 0.25).max(b.from),
-                e = b.to,
-                fy = (h - fh) / 2,
-            ));
-            last = format!("lf{k}");
-        }
-        g.push_str(&format!("[{last}]null"));
-    }
     g.push_str(&shake(moves, w, h));
     let fonts_dir = escape_path(font.parent().unwrap_or(Path::new(".")));
     let font = escape_path(font);

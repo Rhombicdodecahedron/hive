@@ -234,11 +234,13 @@ The words that carry a clip (a name, a number, the key word) are in red in its c
 hesitations ("euh", "hum") are left out of them. `vocabulary = ["skeesox", "Schedule I"]`
 spells names the transcriber can't know as you want them, whatever it heard.
 
-Each clip is edited, not only cut, the way clippers and OpusClip do it: the dead air between
-lines goes (never at a peak, nor while the game is loud), the frame punches in and out on the
-cuts so a shot never sits still for long, it pushes in on the game's peak, the streamer's face
-comes in big on a reaction (named by the LLM, or seen moving on the webcam), a jump scare
-shakes, a game too dark for a phone is brightened, and each line of captions pops in. A sound
+Each clip is edited, not only cut, the way clippers and OpusClip do it: the frame punches in
+and out on the cuts so a shot never sits still for long, it pushes in on the game's peak, the
+webcam pushes in on the streamer's face on a reaction (named by the LLM, or seen moving on the
+webcam), a jump scare shakes, a game too dark for a phone is brightened, and each line of
+captions pops in. A clip stays one stretch of the video a viewer can follow (two parts at
+most, a few seconds skipped). `pauses = true` also cuts the dead air between lines, for talk
+(a podcast): on gameplay every cut shows as a jump. A sound
 goes under each of these (a whoosh on a cut, a pop on the punch line, a hit on the peak, a
 bass on the payoff) when a sound kit is in `<data>/sounds` (or `sounds = "<folder>"`): a
 folder with a `sounds.json` in the format of the [SFX Kit](https://github.com/wyzowl/sfx-kit)

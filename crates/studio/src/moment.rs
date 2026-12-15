@@ -147,6 +147,38 @@ pub fn keep_effects(effects: Vec<Effect>, segments: &[Segment]) -> Vec<Effect> {
     out
 }
 
+/// The most a clip may skip between two of its parts. On gameplay a skip is seen (the car is
+/// elsewhere, the night fell): past a few seconds the viewer loses the thread.
+pub const MOST_SKIP: f64 = 12.0;
+/// Parts this close play through: a jump of a second or two looks like a glitch.
+const PLAY_THROUGH: f64 = 4.0;
+
+/// The parts as one story a viewer can follow: parts close together played through, and the
+/// stretch that ends the clip (its payoff) kept with only the parts a short skip before it;
+/// a setup taken from minutes earlier goes, the clip starting earlier in the same stretch
+/// instead when it would be under `least` seconds.
+pub fn continuous(segments: &[Segment], least: f64) -> Vec<Segment> {
+    let mut merged: Vec<Segment> = Vec::new();
+    for s in segments {
+        match merged.last_mut() {
+            Some(last) if s.start - last.end <= PLAY_THROUGH => last.end = last.end.max(s.end),
+            _ => merged.push(*s),
+        }
+    }
+    let Some(mut first) = merged.len().checked_sub(1) else {
+        return merged;
+    };
+    while first > 0 && merged[first].start - merged[first - 1].end <= MOST_SKIP {
+        first -= 1;
+    }
+    let mut kept = merged.split_off(first);
+    let length: f64 = kept.iter().map(Segment::len).sum();
+    if first > 0 && length < least {
+        kept[0].start = (kept[0].start - (least - length)).max(0.0);
+    }
+    kept
+}
+
 impl Moment {
     pub fn length(&self) -> f64 {
         self.segments.iter().map(Segment::len).sum()
@@ -687,6 +719,30 @@ pub(crate) fn extract_json(text: &str) -> Option<Value> {
     let start = text.find(['[', '{'])?;
     let mut stream = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
     stream.next()?.ok()
+}
+
+#[cfg(test)]
+mod continuity {
+    use super::*;
+
+    fn s(start: f64, end: f64) -> Segment {
+        Segment { start, end }
+    }
+
+    #[test]
+    fn a_clip_never_jumps_minutes_to_fetch_its_setup() {
+        // a setup 51 s before the rest: gone, the clip starting earlier in the payoff's stretch
+        assert_eq!(
+            continuous(&[s(10928.0, 10935.0), s(10986.0, 11015.0)], 30.0),
+            vec![s(10985.0, 11015.0)]
+        );
+        // a short skip of dead time stays; a tiny one plays through
+        assert_eq!(
+            continuous(&[s(154.0, 168.0), s(178.0, 194.0), s(196.0, 222.0)], 20.0),
+            vec![s(154.0, 168.0), s(178.0, 222.0)]
+        );
+        assert_eq!(continuous(&[s(1.0, 9.0)], 20.0), vec![s(1.0, 9.0)]);
+    }
 }
 
 #[cfg(test)]

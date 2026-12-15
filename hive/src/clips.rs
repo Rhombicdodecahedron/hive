@@ -165,6 +165,7 @@ fn open(home: &Home) -> Result<(Studio, Options)> {
         .with_clip_transcriber(settings.clip_transcriber()?)
         .with_vocabulary(settings.vocabulary.clone())
         .with_montage(settings.montage.unwrap_or(true))
+        .with_pauses(settings.pauses.unwrap_or(false))
         .with_sounds(hive_studio::edit::Kit::load(
             &settings
                 .sounds

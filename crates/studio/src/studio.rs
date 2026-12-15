@@ -92,6 +92,8 @@ impl Notes {
 const REDO_LOOPED: f64 = 0.15;
 /// The last part runs this much past its end: the clip ends on the reaction, not on a syllable.
 const TAIL: f64 = 1.2;
+/// A clip whose setup was fetched from far away starts earlier instead, to last this long.
+const LEAST: f64 = 22.0;
 /// Under this, the brighter part of a game's frame (its 90th percentile, 0 to 255) is too dark
 /// to see on a phone in daylight: the game is brightened.
 const DIM: f64 = 95.0;
@@ -147,6 +149,9 @@ pub struct Studio {
     montage: bool,
     /// The sounds the edit uses; none: an edit without sounds.
     sounds: Option<crate::edit::Kit>,
+    /// The silences between lines cut: for talk (a podcast), not gameplay, where every cut
+    /// shows as a jump in the game.
+    pauses: bool,
 }
 
 impl Studio {
@@ -165,7 +170,14 @@ impl Studio {
             vocabulary: Vec::new(),
             montage: true,
             sounds: None,
+            pauses: false,
         }
+    }
+
+    /// The silences between lines cut (talk, not gameplay).
+    pub fn with_pauses(mut self, on: bool) -> Self {
+        self.pauses = on;
+        self
     }
 
     /// The edit around the cut, on (the default) or off.
@@ -1564,7 +1576,7 @@ impl Studio {
     pub fn make(&self, video: &Path, words: &[Word], m: &Moment, out: &Path) -> Result<Made> {
         let duration = self.media.duration(video)?;
         let segments = words::settle(
-            &words::tighten(&m.segments, words, 0.15),
+            &words::tighten(&crate::moment::continuous(&m.segments, LEAST), words, 0.15),
             words,
             TAIL,
             duration,
@@ -1585,7 +1597,7 @@ impl Studio {
         let segments = self.keep_to_one_scene(video, &layout, segments);
         // the dead air between lines cut, never at a peak or under the game's noise; where the
         // story's own parts meet is a cut the edit marks (a sound), not where a pause went
-        let pieces = if self.montage && layout.template.is_none() {
+        let pieces = if self.montage && self.pauses && layout.template.is_none() {
             self.without_pauses(video, &segments, &words, m)
         } else {
             segments.iter().map(|s| vec![*s]).collect()
