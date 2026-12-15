@@ -558,6 +558,10 @@ impl Studio {
                 ))],
             )?;
             for t in moment::parse_teasers(&answer) {
+                let t = match self.check_teaser(llm.as_ref(), video, notes, t, say)? {
+                    Some(t) => t,
+                    None => continue,
+                };
                 match t.moments(duration, opts.min, opts.max) {
                     Ok((one, two)) => {
                         let clash = taken
@@ -587,6 +591,81 @@ impl Studio {
         found.truncate(opts.teasers);
         say(&format!("{} two-part stories kept", found.len()));
         Ok(found.into_iter().map(|(_, a, b)| (a, b)).collect())
+    }
+
+    /// A look at a teaser's frames: both parts the same story, part 1 stopping before the
+    /// outcome, part 2 showing it. None: left out (said why); part 1 may come back shorter.
+    fn check_teaser(
+        &self,
+        llm: &dyn Llm,
+        video: &Path,
+        notes: &Notes,
+        mut t: moment::Teaser,
+        say: &dyn Fn(&str),
+    ) -> Result<Option<moment::Teaser>> {
+        let across = |parts: &[Segment]| -> Vec<f64> {
+            let (a, b) = (parts[0].start, parts[parts.len() - 1].end);
+            (0..8)
+                .map(|k| a + (b - a) * (k as f64 + 0.5) / 8.0)
+                .collect()
+        };
+        let mut times = across(&t.part1);
+        times.extend(across(&t.part2));
+        let sheet = self.media.work_file("teaser.png")?;
+        self.media.grid(video, &times, 4, 320, 180, &sheet)?;
+        let png = fs::read(&sheet).map_err(|e| Error::read(&sheet, e))?;
+        let said = |parts: &[Segment]| {
+            parts
+                .iter()
+                .map(|s| notes.between(s.start, s.end))
+                .collect::<Vec<_>>()
+                .join("")
+        };
+        let list = |parts: &[Segment]| {
+            parts
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let text = format!(
+            "Part 1 \"{}\" ({}):\n{}\nPart 2 \"{}\" ({}):\n{}",
+            t.hook1,
+            list(&t.part1),
+            said(&t.part1),
+            t.hook2,
+            list(&t.part2),
+            said(&t.part2),
+        );
+        say(&format!("looking at the teaser \"{}\"", t.hook1));
+        let answer = llm.ask(
+            prompt::TEASER_CHECK_SYSTEM,
+            &[Part::Png(png), Part::Text(text)],
+        )?;
+        let Some((keep, cliff, why)) = moment::parse_teaser_check(&answer) else {
+            say(&format!(
+                "left out the teaser \"{}\": unreadable look",
+                t.hook1
+            ));
+            return Ok(None);
+        };
+        if !keep {
+            say(&format!("left out the teaser \"{}\": {why}", t.hook1));
+            return Ok(None);
+        }
+        if let Some(c) = cliff
+            && let Some(last) = t.part1.last_mut()
+            && c > last.start
+            && c < last.end
+        {
+            say(&format!(
+                "teaser \"{}\": part 1 stops at {} ({why})",
+                t.hook1,
+                crate::words::clock(c)
+            ));
+            last.end = c;
+        }
+        Ok(Some(t))
     }
 
     /// Times in the source across a moment: its start, its end, and evenly in between.

@@ -311,13 +311,38 @@ impl Teaser {
             .validated(duration, min, max)
         };
         let one = part(&self.part1, &self.hook1)?;
-        let two = part(&self.part2, &self.hook2)?;
-        // part 2 goes on from part 1: it may replay its last seconds, never start before it
+        let mut part2 = self.part2.clone();
+        let end1 = one.segments.last().map_or(0.0, |s| s.end);
+        // part 2 opens on the last seconds of part 1, for whoever saw it to know where they are
+        if let Some(first) = part2.first_mut()
+            && first.start > end1 - RECAP + 1.0
+            && first.start < end1 + 30.0
+        {
+            first.start = (end1 - RECAP).max(one.segments[0].start);
+        }
+        let two = part(&part2, &self.hook2)?;
         if two.segments[0].start < one.segments[0].start {
             return Err("part 2 starts before part 1".into());
         }
         Ok((one, two))
     }
+}
+
+/// Seconds of part 1 that part 2 opens on.
+pub const RECAP: f64 = 3.0;
+
+/// The look at a teaser's frames: keep it or not, and where part 1 must stop instead.
+pub fn parse_teaser_check(answer: &str) -> Option<(bool, Option<f64>, String)> {
+    let v = extract_json(answer)?;
+    Some((
+        v.get("keep").and_then(Value::as_bool)?,
+        v.get("cliff").and_then(time),
+        v.get("why")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned(),
+    ))
 }
 
 /// The teasers in an answer, unreadable ones left out.
@@ -773,6 +798,20 @@ mod tests {
             ..t[0].clone()
         };
         assert!(backwards.moments(3600.0, 18.0, 55.0).is_err());
+        // a part 2 starting after part 1's end opens on its last seconds
+        let later = Teaser {
+            part2: vec![Segment {
+                start: 631.0,
+                end: 655.0,
+            }],
+            ..t[0].clone()
+        };
+        let (_, two) = later.moments(3600.0, 18.0, 55.0).unwrap();
+        assert_eq!(two.segments[0].start, 625.0 - RECAP);
+        assert_eq!(
+            parse_teaser_check(r#"{"keep": true, "cliff": "10:20.0", "why": "ok"}"#),
+            Some((true, Some(620.0), "ok".into()))
+        );
     }
 
     #[test]

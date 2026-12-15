@@ -3,6 +3,13 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.17.1 (2026-12-15)
+
+- A teaser is looked at before it is made, on frames of both parts: left out when part 2
+  follows other people (a compilation's next streamer) or part 1 already shows the outcome;
+  part 1 cut back to just before the outcome when that is enough. Part 2 always opens on the
+  last 3 seconds of part 1.
+
 ## 0.17.0 (2026-12-15)
 
 - The clip's punch line is written big over the game as it is said, popping in, the captions

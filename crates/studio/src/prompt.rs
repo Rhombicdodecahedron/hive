@@ -457,6 +457,26 @@ clips):
 stakes and the outcome\", \"score\": 1-10}]
 Up to 2 parts each, in order. Times are those of the transcript.";
 
+/// The look at a two-part story's frames before it is made.
+pub const TEASER_CHECK_SYSTEM: &str = "\
+You check a story told over two TikTok clips posted one after the other. You see frames of \
+it (the first two rows: part 1, start to end; the last two rows: part 2, start to end; the \
+time in the corner of each) and what is said in each part.
+
+Keep it (keep true) only when all of this holds:
+- both parts follow the same people in the same scene: in a compilation of moments, a cut \
+to another streamer or another place means part 2 is another story;
+- part 1 stops before the outcome: no death screen, no result, no reveal, no reaction to \
+the outcome in part 1;
+- part 2 shows that outcome, seen or heard.
+
+When part 1 only runs past the outcome (it shows it in its last seconds) and what comes \
+before still builds the stakes, give the second where part 1 must stop instead: \
+\"cliff\", just before the outcome shows. Otherwise cliff is null.
+
+Answer with JSON only: {\"keep\": true|false, \"cliff\": \"mm:ss.s\" or null, \
+\"why\": \"one sentence\"}";
+
 pub fn teaser_user(
     title: &str,
     transcript: &str,
