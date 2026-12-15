@@ -113,6 +113,28 @@ pub enum ClipsAction {
         #[arg(long, short, default_value = "frames.png")]
         out: PathBuf,
     },
+    /// Make the clips of a `moments.json` again, with today's edit: the same moments, hooks
+    /// and effects, no LLM asked. Into `--out` (default: the moments' own folder).
+    Remake {
+        /// The moments.json `hive clips auto` wrote.
+        moments: PathBuf,
+        /// The long video they come from.
+        #[arg(long)]
+        video: PathBuf,
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        stream: Option<String>,
+        #[arg(long, conflicts_with = "cams")]
+        webcam: Option<String>,
+        #[arg(long)]
+        cams: Option<String>,
+        #[arg(long)]
+        follow: Option<String>,
+        /// Names the captions spell this way, comma-separated.
+        #[arg(long)]
+        vocabulary: Option<String>,
+    },
     /// Cut one clip from parts you chose.
     Make {
         video: PathBuf,
@@ -399,6 +421,58 @@ pub fn run(action: ClipsAction) -> Result<()> {
             let m = moment_from(&segments, "frames", "")?;
             studio.frames(&video, &m, count.clamp(2, 12), &out)?;
             println!("saved {}", out.display());
+        }
+        ClipsAction::Remake {
+            moments,
+            video,
+            out,
+            stream,
+            webcam,
+            cams,
+            follow,
+            vocabulary,
+        } => {
+            let video = video_path(&video)?;
+            let text = std::fs::read_to_string(&moments)
+                .with_context(|| format!("couldn't read {}", moments.display()))?;
+            let list: Vec<Value> = serde_json::from_str(&text)
+                .with_context(|| format!("{} isn't a moments.json", moments.display()))?;
+            let look = look_of(
+                &studio,
+                &video,
+                stream.as_deref(),
+                webcam.as_deref(),
+                cams.as_deref(),
+                follow.as_deref(),
+                &say,
+            )?;
+            let mut words = studio.vocabulary().to_vec();
+            words.extend(
+                vocabulary
+                    .iter()
+                    .flat_map(|v| v.split(','))
+                    .map(|w| w.trim().to_owned())
+                    .filter(|w| !w.is_empty()),
+            );
+            let studio = studio.with_stream(look).with_vocabulary(words);
+            let out = out.unwrap_or_else(|| {
+                moments
+                    .parent()
+                    .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+            });
+            for item in list {
+                let (Some(file), Some(m)) = (
+                    item.get("file").and_then(Value::as_str),
+                    item.get("moment")
+                        .and_then(|m| serde_json::from_value::<Moment>(m.clone()).ok()),
+                ) else {
+                    continue;
+                };
+                let name = Path::new(file).file_name().unwrap_or_default();
+                say(&format!("making \"{}\"", m.hook));
+                let made = make(&studio, &video, &m, &out.join(name))?;
+                println!("saved {} ({:.0} s)", made.file.display(), made.seconds);
+            }
         }
         ClipsAction::Make {
             video,
