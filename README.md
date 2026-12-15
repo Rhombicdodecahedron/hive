@@ -217,7 +217,9 @@ Code, signed in once with your Claude subscription: no API key), with `model = "
 moments on a free whisper.cpp transcript, then pays ElevenLabs only for the clips' own parts,
 for the words shown on them. `whisper_url = "http://saturn:8178"` sends the audio to
 whisper.cpp's `whisper-server` on another computer, one with a GPU, instead of running
-`whisper-cli` here. With `transcriber = "whisper"`, set
+`whisper-cli` here. Start it with `--dtw large.v3.turbo -nfa` (the `--dtw` preset of its
+model): whisper's own word times put a whole sentence on one instant, often before it is
+said, and the subtitles run ahead of the voice; aligned times keep them on it. With `transcriber = "whisper"`, set
 `whisper_model` to a ggml model file for `whisper-cli`. A video that already has its
 `<name>.words.json` next to it (`[{"w", "s", "e"}]`) isn't transcribed again.
 

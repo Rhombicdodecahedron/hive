@@ -3,6 +3,12 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.16.2 (2026-12-15)
+
+- Subtitles stay on the voice with a whisper-server transcript: its word times put a whole
+  sentence on one instant, often a second or two before it is said. A server started with
+  `--dtw large.v3.turbo -nfa` aligns each word on the sound, and Hive takes those times.
+
 ## 0.16.1 (2026-12-14)
 
 - The bio is read once "Edit profile" stops changing: it opens on the bio the app kept, which

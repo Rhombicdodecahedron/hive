@@ -266,25 +266,60 @@ impl Transcriber for WhisperServer {
     }
 }
 
+/// A word lasts at most this long when only the next word's start says where it ends.
+const LONGEST_WORD: f64 = 1.5;
+
 /// `whisper-server`'s verbose_json with max_len 1: one segment per word, times in seconds.
+///
+/// Its own word times lump a whole sentence on one instant, often a second or two before it is
+/// said (where the last sentence ended): subtitles then run ahead of the voice. A server started
+/// with `--dtw <model> -nfa` also aligns each token on the sound (`t_dtw`, in hundredths): those
+/// times are taken when they are there, each word lasting until the next one starts.
 fn parse_whisper_server(text: &str) -> Result<Vec<Word>, String> {
     let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let segs = v["segments"].as_array().ok_or("no \"segments\" list")?;
-    Ok(segs
+    let mut words: Vec<(Word, bool)> = segs
         .iter()
         .filter_map(|s| {
             let t = s["text"].as_str()?.trim();
             if t.is_empty() || t.starts_with('[') {
                 return None;
             }
-            Some(Word {
-                w: t.to_owned(),
-                s: s["start"].as_f64()?,
-                e: s["end"].as_f64()?,
-                speaker: None,
-            })
+            let aligned = s["words"].as_array().and_then(|tokens| {
+                tokens
+                    .iter()
+                    .filter_map(|t| t["t_dtw"].as_f64())
+                    .find(|&d| d >= 0.0)
+                    .map(|d| d / 100.0)
+            });
+            let (start, end) = (s["start"].as_f64()?, s["end"].as_f64()?);
+            Some((
+                Word {
+                    w: t.to_owned(),
+                    s: aligned.unwrap_or(start),
+                    e: end,
+                    speaker: None,
+                },
+                aligned.is_some(),
+            ))
         })
-        .collect())
+        .collect();
+    for i in 0..words.len() {
+        if !words[i].1 {
+            continue;
+        }
+        // never before the word said before it
+        if i > 0 && words[i].0.s < words[i - 1].0.s {
+            words[i].0.s = words[i - 1].0.s;
+        }
+        let next = words.get(i + 1).filter(|n| n.1).map(|n| n.0.s);
+        let w = &mut words[i].0;
+        w.e = match next {
+            Some(n) if n > w.s && n - w.s <= LONGEST_WORD => n,
+            _ => w.s + (w.e - w.s).clamp(0.3, LONGEST_WORD),
+        };
+    }
+    Ok(words.into_iter().map(|(w, _)| w).collect())
 }
 
 /// whisper.cpp's `-oj` output with `-ml 1`: one segment per word, times in milliseconds.
@@ -325,6 +360,28 @@ mod tests {
         assert_eq!((w[0].w.as_str(), w[0].s, w[0].e), ("Salut", 0.0, 0.42));
         assert_eq!(w[1].w, "monde");
         assert!(parse_whisper_server("{}").is_err());
+    }
+
+    #[test]
+    fn takes_the_aligned_times_over_a_sentence_lumped_on_one_instant() {
+        // what whisper-server --dtw answered for "Ma mère est rentrée", said from 11.28 s
+        let json = r#"{"segments":[
+            {"text":" Ma","start":10.92,"end":10.92,"words":[{"word":" Ma","t_dtw":1128}]},
+            {"text":" mère","start":10.92,"end":10.92,"words":[{"word":" mère","t_dtw":1138}]},
+            {"text":" rentrée.","start":10.92,"end":12.26,"words":[
+                {"word":" rent","t_dtw":1166},{"word":"rée","t_dtw":1174},{"word":".","t_dtw":1268}]},
+            {"text":" J'ai","start":15.56,"end":15.78,"words":[{"word":" J","t_dtw":1568}]}]}"#;
+        let w = parse_whisper_server(json).unwrap();
+        let times: Vec<(f64, f64)> = w.iter().map(|w| (w.s, w.e)).collect();
+        assert_eq!(
+            times,
+            vec![
+                (11.28, 11.38),
+                (11.38, 11.66),
+                (11.66, 12.26),
+                (15.68, 15.98)
+            ]
+        );
     }
 
     #[test]
