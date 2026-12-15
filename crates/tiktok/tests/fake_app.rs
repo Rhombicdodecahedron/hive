@@ -10,7 +10,7 @@ use hive_core::{
     Device, Direction, ElementId, Error, Handle, Media, Post, Rect, Result, Selector, Serial, Ui,
     Visibility, keycode,
 };
-use hive_tiktok::{App, ProfileChange, TikTok};
+use hive_tiktok::{App, PostAction, ProfileChange, TikTok, Which};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -34,7 +34,30 @@ enum Screen {
     Player,
     // a video's "Video analysis": drawn, nothing in its XML
     Analysis,
+    // "Edit profile"'s Name or Username screen
+    Field,
 }
+
+/// The Share sheet's last row, as TikTok 47 lists it on one's own video; six show at a time.
+const SHEET_ROW: [&str; 16] = [
+    "Analytics",
+    "Download",
+    "Increase views",
+    "Cast",
+    "Pin",
+    "Create group",
+    "Create sticker",
+    "Playback speed",
+    "Edit post",
+    "Privacy settings",
+    "Set as wallpaper",
+    "Share as GIF",
+    "Ad settings",
+    "Delete",
+    "Manage keywords",
+    "Add to Story",
+];
+const SHOWN: usize = 6;
 
 struct FakeTikTok {
     /// The analysis's tab shown: 0 overview, 1 viewers, 2 engagement.
@@ -108,6 +131,33 @@ struct FakeTikTok {
     to_story: bool,
     /// "Edit profile" opens on an old bio for that many reads, then shows the real one.
     stale_bio: Option<(String, usize)>,
+    /// The name above the "@handle"; Name's or Username's screen open, what its box holds, and
+    /// Save's "Set nickname?" showing.
+    name: String,
+    field: Option<&'static str>,
+    field_typed: Option<String>,
+    field_confirm: bool,
+    /// The username changed less than 30 days ago; usernames someone else has.
+    username_locked: bool,
+    taken: Vec<String>,
+    /// The video's Share sheet and how far its last row is scrolled; "Privacy settings" and
+    /// the delete question showing.
+    share_sheet: bool,
+    row_offset: usize,
+    drags: usize,
+    privacy_open: bool,
+    delete_dialog: bool,
+    /// The video in the player just set to "Only you": it leaves the Videos tab once the player
+    /// closes. The videos made private, deleted, and set to friends (by caption).
+    made_private: Option<usize>,
+    private_videos: Vec<(String, u64)>,
+    deleted: Vec<String>,
+    friends: Vec<String>,
+    /// The video whose long press menu shows over the grid; older apps' menus lack "Make private".
+    long_menu: Option<usize>,
+    no_make_private: bool,
+    /// Finding looks in every window: the long press menu is a window of its own.
+    all_windows: bool,
 }
 
 impl FakeTikTok {
@@ -160,7 +210,67 @@ impl FakeTikTok {
             photo: None,
             to_story: false,
             stale_bio: None,
+            name: "Alex".into(),
+            field: None,
+            field_typed: None,
+            field_confirm: false,
+            username_locked: false,
+            taken: vec![],
+            share_sheet: false,
+            row_offset: 0,
+            drags: 0,
+            privacy_open: false,
+            delete_dialog: false,
+            made_private: None,
+            private_videos: vec![],
+            deleted: vec![],
+            friends: vec![],
+            long_menu: None,
+            no_make_private: false,
+            all_windows: false,
         }
+    }
+
+    /// Who can view the video in the player, as its "Privacy settings" ticks it.
+    fn playing_visibility(&self) -> &'static str {
+        if self.made_private == Some(self.playing) {
+            "Only you"
+        } else if self
+            .videos
+            .get(self.playing)
+            .is_some_and(|(c, _)| self.friends.contains(c))
+        {
+            "Friends"
+        } else {
+            "Everyone"
+        }
+    }
+
+    fn visibility_line(name: &str) -> Rect {
+        let y = match name {
+            "Everyone" => 1280,
+            "Friends" => 1418,
+            _ => 1610,
+        };
+        Rect {
+            x: 150,
+            y,
+            width: 600,
+            height: 62,
+        }
+    }
+
+    fn shown_items(&self) -> &[&'static str] {
+        &SHEET_ROW[self.row_offset..self.row_offset + SHOWN]
+    }
+
+    /// Out of the player: a video set to "Only you" leaves the Videos tab.
+    fn leave_player(&mut self) {
+        if let Some(i) = self.made_private.take() {
+            let v = self.videos.remove(i);
+            self.private_videos.push(v);
+        }
+        self.screen = Screen::Home;
     }
 
     fn cell(i: usize) -> Rect {
@@ -195,6 +305,15 @@ impl Ui for FakeTikTok {
     ) -> Result<Vec<ElementId>> {
         use Screen::*;
         let s = match selector {
+            Selector::XPath(x) if x.contains("Make private") => {
+                return Ok(
+                    if self.long_menu.is_some() && !self.no_make_private && self.all_windows {
+                        ids(&["make_private"])
+                    } else {
+                        vec![]
+                    },
+                );
+            }
             Selector::XPath(_) => {
                 return Ok(match (within.map(|e| e.0.as_str()), self.screen) {
                     (Some("grid"), Picker) => (0..self.gallery)
@@ -209,6 +328,58 @@ impl Ui for FakeTikTok {
             return Ok((0..self.gallery)
                 .map(|i| ElementId(format!("circle:{i}")))
                 .collect());
+        }
+        if self.delete_dialog {
+            return Ok(if s.contains("delete.*[?]") {
+                ids(&["del_q"])
+            } else if s.contains("text(\"Delete\")") {
+                ids(&["del_yes"])
+            } else if s.contains("text(\"Cancel\")") {
+                ids(&["del_no"])
+            } else {
+                vec![]
+            });
+        }
+        if self.field_confirm {
+            return Ok(if s.contains("text(\"Confirm\")") {
+                ids(&["field_confirm"])
+            } else {
+                vec![]
+            });
+        }
+        if self.privacy_open {
+            return Ok(if s.contains("Who can view this post") {
+                ids(&["priv_sheet"])
+            } else if s.contains("RadioButton") && s.contains("checked(true)") {
+                ids(&["radio"])
+            } else if s.contains("description(\"Close\")") {
+                ids(&["priv_close"])
+            } else if let Some(n) = ["Everyone", "Friends", "Only you"]
+                .into_iter()
+                .find(|n| s.contains(&format!("text(\"{n}\")")))
+            {
+                vec![ElementId(format!("pv:{n}"))]
+            } else {
+                vec![]
+            });
+        }
+        if self.long_menu.is_some() {
+            return Ok(
+                if s.contains("text(\"Make private\")") && !self.no_make_private && self.all_windows
+                {
+                    ids(&["make_private"])
+                } else {
+                    vec![]
+                },
+            );
+        }
+        if self.share_sheet {
+            return Ok(self
+                .shown_items()
+                .iter()
+                .find(|i| s.contains(&format!("description(\"{i}\")")))
+                .map(|i| vec![ElementId(format!("item:{i}"))])
+                .unwrap_or_default());
         }
         if self.draft_prompt {
             return Ok(if s.contains("save (as |to )?drafts?") {
@@ -292,6 +463,17 @@ impl Ui for FakeTikTok {
                 "bio_row",
                 "bio_val",
             ]),
+            Field if s.contains("EditText") => ids(&["field_box"]),
+            Field if s.contains("text(\"Save\")") => ids(&["field_save"]),
+            Field if s.contains("text(\"Cancel\")") => ids(&["field_cancel"]),
+            Field
+                if s.contains("change it again after")
+                    && self.username_locked
+                    && self.field == Some("username") =>
+            {
+                ids(&["locked"])
+            }
+            Player if s.contains("descriptionStartsWith(\"Share video\")") => ids(&["share"]),
             BioEdit if s.contains("EditText") => ids(&["bio_field"]),
             BioEdit if s.contains("text(\"Save\")") => ids(&["bio_save"]),
             BioEdit if s.contains("text(\"Cancel\")") => ids(&["bio_cancel"]),
@@ -369,7 +551,9 @@ impl Ui for FakeTikTok {
             "username_row" => "Username".into(),
             "username_val" => self.current.clone(),
             "name_row" => "Name".into(),
-            "name_val" => "Alex".into(),
+            "name_val" => self.name.clone(),
+            "locked" => "Your username can be changed once every 30 days. You can change it again after December 29, 2026.".into(),
+            "del_q" => "Are you sure you want to delete this post?".into(),
             "bio_row" => "Bio".into(),
             "bio_val" if self.stale_bio.as_ref().is_some_and(|(_, n)| *n > 0) => {
                 let (old, n) = self.stale_bio.as_mut().unwrap();
@@ -472,6 +656,16 @@ impl Ui for FakeTikTok {
                 height: 108,
             },
             "tile_picture" => Self::cell(3),
+            c if c.starts_with("pv:") => Self::visibility_line(&c[3..]),
+            "radio" => {
+                let line = Self::visibility_line(self.playing_visibility());
+                Rect {
+                    x: 936,
+                    y: line.y,
+                    width: 72,
+                    height: 62,
+                }
+            }
             "pill" => Rect {
                 x: 337,
                 y: 192,
@@ -536,6 +730,79 @@ impl Ui for FakeTikTok {
                 self.discarded = true;
             }
             "edit" | "pencil" => self.screen = EditProfile,
+            "name_row" | "username_row" => {
+                self.field = Some(if el.0 == "name_row" {
+                    "name"
+                } else {
+                    "username"
+                });
+                self.field_typed = None;
+                self.screen = Field;
+            }
+            "field_cancel" => {
+                self.field_typed = None;
+                self.screen = EditProfile;
+            }
+            // a username someone has: TikTok says so and Save does nothing
+            "field_save"
+                if self.field == Some("username")
+                    && self
+                        .field_typed
+                        .as_ref()
+                        .is_some_and(|t| self.taken.contains(t)) => {}
+            "field_save" if self.field_typed.is_some() => self.field_confirm = true,
+            "field_confirm" => {
+                let typed = self.field_typed.take().unwrap_or_default();
+                if self.field == Some("name") {
+                    self.name = typed;
+                } else {
+                    for a in self.accounts.iter_mut().filter(|a| **a == self.current) {
+                        *a = typed.clone();
+                    }
+                    self.current = typed;
+                }
+                self.field_confirm = false;
+                self.screen = EditProfile;
+            }
+            "share" => {
+                self.share_sheet = true;
+                self.row_offset = 0;
+            }
+            "item:Privacy settings" => {
+                self.share_sheet = false;
+                self.privacy_open = true;
+            }
+            "item:Delete" => {
+                self.share_sheet = false;
+                self.delete_dialog = true;
+            }
+            c if c.starts_with("item:") => panic!("tapped {c} in the Share sheet"),
+            "pv:Only you" => self.made_private = Some(self.playing),
+            "make_private" => {
+                let i = self.long_menu.take().unwrap();
+                let v = self.videos.remove(i);
+                self.private_videos.push(v);
+            }
+            "pv:Friends" => {
+                let c = self.videos[self.playing].0.clone();
+                self.friends.push(c);
+            }
+            "pv:Everyone" => {
+                let c = self.videos[self.playing].0.clone();
+                self.friends.retain(|f| *f != c);
+            }
+            "priv_close" => self.privacy_open = false,
+            "del_no" => self.delete_dialog = false,
+            "del_yes" => {
+                self.delete_dialog = false;
+                let (c, _) = self.videos.remove(self.playing);
+                self.deleted.push(c);
+                if self.videos.is_empty() {
+                    self.screen = Home;
+                } else {
+                    self.playing = self.playing.min(self.videos.len() - 1);
+                }
+            }
             "bio_row" => {
                 self.screen = BioEdit;
                 self.bio_typed = None;
@@ -601,6 +868,7 @@ impl Ui for FakeTikTok {
             }
             "title" => self.title = text.into(),
             "bio_field" => self.bio_typed = Some(text.into()),
+            "field_box" => self.field_typed = Some(text.into()),
             "email_field" => self.email = text.into(),
             "code_field" if text == self.mailed.0 => {
                 let new = self.mailed.1.clone();
@@ -636,7 +904,30 @@ impl Ui for FakeTikTok {
         Ok(())
     }
 
-    fn drag(&mut self, _: (i32, i32), _: (i32, i32), _: u32) -> Result<()> {
+    fn all_windows(&mut self, on: bool) -> Result<()> {
+        self.all_windows = on;
+        Ok(())
+    }
+
+    fn long_press(&mut self, x: i32, y: i32, _: u32) -> Result<()> {
+        if self.screen == Screen::Home {
+            self.long_menu = (0..self.videos.len()).find(|i| {
+                let r = Self::cell(i + 3);
+                r.x <= x && x <= r.right() && r.y <= y && y <= r.bottom()
+            });
+        }
+        Ok(())
+    }
+
+    fn drag(&mut self, from: (i32, i32), to: (i32, i32), _: u32) -> Result<()> {
+        if self.share_sheet {
+            self.drags += 1;
+            self.row_offset = if from.0 > to.0 {
+                (self.row_offset + 3).min(SHEET_ROW.len() - SHOWN)
+            } else {
+                self.row_offset.saturating_sub(3)
+            };
+        }
         Ok(())
     }
     fn swipe(&mut self, _: Rect, d: Direction) -> Result<()> {
@@ -647,7 +938,20 @@ impl Ui for FakeTikTok {
     }
     fn key(&mut self, code: u32) -> Result<()> {
         if code == keycode::BACK {
-            if self.avatar_sheet {
+            if self.long_menu.is_some() {
+                self.long_menu = None;
+            } else if self.delete_dialog {
+                self.delete_dialog = false;
+            } else if self.privacy_open {
+                self.privacy_open = false;
+            } else if self.share_sheet {
+                self.share_sheet = false;
+            } else if self.screen == Screen::Field {
+                self.field_typed = None;
+                self.screen = Screen::EditProfile;
+            } else if self.screen == Screen::Player {
+                self.leave_player();
+            } else if self.avatar_sheet {
                 self.avatar_sheet = false;
             } else if self.sheet {
                 self.sheet = false;
@@ -674,6 +978,27 @@ impl Ui for FakeTikTok {
         Ok((1080, 2400))
     }
     fn source(&mut self) -> Result<String> {
+        if self.share_sheet {
+            // the sheet's two rows: who to send it to, and what to do with it
+            let items: String = self
+                .shown_items()
+                .iter()
+                .enumerate()
+                .map(|(k, i)| {
+                    let x = 24 + k as i32 * 204;
+                    format!(
+                        r#"<android.widget.Button text="" content-desc="{i}" bounds="[{x},2030][{},2182]"/>"#,
+                        x + 198
+                    )
+                })
+                .collect();
+            return Ok(format!(
+                r#"<hierarchy>
+<android.widget.Button text="" content-desc="Copy link" bounds="[24,1730][222,1882]"/>
+{items}
+</hierarchy>"#
+            ));
+        }
         if self.screen == Screen::Analysis && self.revealed.get() {
             // the boxes as a real phone declares them, once a screen reader has been on
             let tab = self.tab;
@@ -1344,6 +1669,8 @@ fn a_draft_never_meets_the_question() {
 
 fn profile_change(bio: Option<&str>, photo: bool, draft: bool) -> ProfileChange {
     ProfileChange {
+        name: None,
+        username: None,
         bio: bio.map(str::to_owned),
         photo,
         draft,
@@ -1444,4 +1771,226 @@ fn an_old_bio_shown_for_a_moment_is_not_taken_for_the_real_one() {
     tt.open_edit_profile(&Handle::new("pixelheist").unwrap())
         .unwrap();
     assert_eq!(tt.read_edit_profile().unwrap().bio.as_deref(), Some(""));
+}
+
+fn three_videos(ui: &mut FakeTikTok) {
+    ui.videos = vec![
+        ("She picked a celebrity #seconddate".into(), 663),
+        (
+            "He wrote the breakup text before the dat…\u{2060}more".into(),
+            104,
+        ),
+        ("Everyone blamed the mashed potatoes".into(), 681),
+    ];
+}
+
+#[test]
+fn a_video_found_by_its_caption_is_made_private_from_its_share_sheet() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist", "nosecond.date"]);
+    three_videos(&mut ui);
+    let dev = device();
+    let mut say = |_: &str| {};
+    let h = Handle::new("nosecond.date").unwrap();
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .change_post(
+            &h,
+            &Which::Caption("he wrote the breakup text before the date".into()),
+            PostAction::Show(Visibility::OnlyYou),
+            false,
+        )
+        .unwrap();
+    assert_eq!(ui.current, "nosecond.date", "on the right account");
+    assert!(report.done && report.problems.is_empty(), "{report:?}");
+    assert!(
+        ui.drags > 0,
+        "the sheet's row was scrolled to find Privacy settings"
+    );
+    assert_eq!(ui.screen, Screen::Home, "back on the profile");
+    assert_eq!(ui.private_videos.len(), 1);
+    assert!(ui.private_videos[0].0.starts_with("He wrote"));
+    assert_eq!(ui.videos.len(), 2, "the others untouched");
+    assert!(ui.deleted.is_empty());
+}
+
+#[test]
+fn a_video_already_private_or_a_draft_changes_nothing() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    three_videos(&mut ui);
+    ui.friends.push("She picked a celebrity #seconddate".into());
+    let dev = device();
+    let mut say = |_: &str| {};
+    let h = Handle::new("pixelheist").unwrap();
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .change_post(
+            &h,
+            &Which::Nth(1),
+            PostAction::Show(Visibility::Friends),
+            false,
+        )
+        .unwrap();
+    assert!(report.done, "{report:?}");
+    assert_eq!(report.notes, vec!["\"Friends\" already".to_owned()]);
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .change_post(
+            &h,
+            &Which::Nth(2),
+            PostAction::Show(Visibility::OnlyYou),
+            true,
+        )
+        .unwrap();
+    assert!(!report.done, "{report:?}");
+    assert!(ui.private_videos.is_empty(), "a draft leaves it as it was");
+    assert!(!ui.privacy_open && ui.screen == Screen::Home);
+}
+
+#[test]
+fn a_video_is_deleted_only_through_tiktoks_question() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    three_videos(&mut ui);
+    let dev = device();
+    let mut say = |_: &str| {};
+    let h = Handle::new("pixelheist").unwrap();
+    let draft = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .change_post(&h, &Which::Nth(3), PostAction::Delete, true)
+        .unwrap();
+    assert!(!draft.done && ui.deleted.is_empty(), "{draft:?}");
+    assert!(!ui.delete_dialog, "the question answered Cancel");
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .change_post(&h, &Which::Nth(3), PostAction::Delete, false)
+        .unwrap();
+    assert!(report.done && report.problems.is_empty(), "{report:?}");
+    assert_eq!(
+        ui.deleted,
+        vec!["Everyone blamed the mashed potatoes".to_owned()]
+    );
+    assert_eq!(ui.videos.len(), 2);
+}
+
+#[test]
+fn a_video_that_isnt_there_is_never_changed() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    three_videos(&mut ui);
+    let dev = device();
+    let mut say = |_: &str| {};
+    let h = Handle::new("pixelheist").unwrap();
+    for which in [Which::Nth(7), Which::Caption("Not one of them".into())] {
+        let e = TikTok::new(&mut ui, &dev, &app, &mut say)
+            .change_post(&h, &which, PostAction::Delete, false)
+            .unwrap_err();
+        assert!(matches!(e, Error::Invalid(_)), "{e}");
+    }
+    assert!(ui.deleted.is_empty() && ui.videos.len() == 3);
+    assert!(!ui.share_sheet, "no sheet opened");
+}
+
+fn rename(name: Option<&str>, username: Option<&str>) -> ProfileChange {
+    ProfileChange {
+        name: name.map(str::to_owned),
+        username: username.map(str::to_owned),
+        ..profile_change(None, false, false)
+    }
+}
+
+#[test]
+fn the_name_and_username_change_once_confirmed() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("nosecond.date", &["nosecond.date", "pixelheist"]);
+    ui.pencil = true;
+    let dev = device();
+    let mut say = |_: &str| {};
+    let report = {
+        let mut tt = TikTok::new(&mut ui, &dev, &app, &mut say);
+        tt.open_edit_profile(&Handle::new("nosecond.date").unwrap())
+            .unwrap();
+        tt.change_profile(&rename(Some("noob to dev"), Some("@noobtodev")))
+            .unwrap()
+    };
+    assert_eq!(ui.name, "noob to dev");
+    assert_eq!(ui.current, "noobtodev");
+    assert_eq!(report.before.username.as_deref(), Some("nosecond.date"));
+    assert_eq!(report.after.username.as_deref(), Some("noobtodev"));
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    assert!(report.notes.iter().any(|n| n.contains("@noobtodev now")));
+}
+
+#[test]
+fn a_username_tiktok_wont_take_yet_or_at_all_changes_nothing() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("nosecond.date", &["nosecond.date"]);
+    ui.pencil = true;
+    ui.username_locked = true;
+    let dev = device();
+    let mut say = |_: &str| {};
+    let h = Handle::new("nosecond.date").unwrap();
+    let locked = {
+        let mut tt = TikTok::new(&mut ui, &dev, &app, &mut say);
+        tt.open_edit_profile(&h).unwrap();
+        tt.change_profile(&rename(None, Some("noobtodev"))).unwrap()
+    };
+    assert_eq!(ui.current, "nosecond.date");
+    assert!(
+        locked
+            .problems
+            .iter()
+            .any(|p| p.contains("December 29, 2026")),
+        "{:?}",
+        locked.problems
+    );
+    assert_eq!(ui.screen, Screen::EditProfile);
+
+    ui.username_locked = false;
+    ui.taken = vec!["noobtodev".into()];
+    let taken = {
+        let mut tt = TikTok::new(&mut ui, &dev, &app, &mut say);
+        tt.change_profile(&rename(None, Some("noobtodev"))).unwrap()
+    };
+    assert_eq!(ui.current, "nosecond.date");
+    assert!(
+        taken.problems.iter().any(|p| p.contains("already taken")),
+        "{:?}",
+        taken.problems
+    );
+    assert_eq!(ui.screen, Screen::EditProfile);
+}
+
+#[test]
+fn the_newest_video_goes_private_from_the_grids_long_press_menu() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("nosecond.date", &["nosecond.date"]);
+    three_videos(&mut ui);
+    let dev = device();
+    let mut say = |_: &str| {};
+    let h = Handle::new("nosecond.date").unwrap();
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .change_post(
+            &h,
+            &Which::Nth(2),
+            PostAction::Show(Visibility::OnlyYou),
+            false,
+        )
+        .unwrap();
+    assert!(report.done && report.problems.is_empty(), "{report:?}");
+    assert_eq!(ui.drags, 0, "no Share sheet");
+    assert!(!ui.all_windows, "back to TikTok's window only");
+    assert!(ui.private_videos[0].0.starts_with("He wrote"));
+    assert_eq!(ui.screen, Screen::Home);
+
+    // a menu without "Make private": the Share sheet does it
+    ui.no_make_private = true;
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .change_post(
+            &h,
+            &Which::Nth(1),
+            PostAction::Show(Visibility::OnlyYou),
+            false,
+        )
+        .unwrap();
+    assert!(report.done, "{report:?}");
+    assert!(ui.drags > 0, "through the Share sheet");
+    assert_eq!(ui.private_videos.len(), 2);
+    assert_eq!(ui.videos.len(), 1);
 }

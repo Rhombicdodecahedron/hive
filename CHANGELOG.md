@@ -3,6 +3,17 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.21.0 (2026-12-16)
+
+- `hive video` changes who can see one of an account's videos (`--private`, `--friends`,
+  `--public`) or deletes it (`--delete`, through TikTok's own question), found by its place
+  (`--nth`, newest first) or the start of its caption (`--caption`); `--all --private` hides
+  every video in the Videos tab. "Only you" goes the short way when it can (a long press on
+  the video in the profile's grid, "Make private"), otherwise through the video's Share sheet.
+  The API has the same: `POST /api/accounts/{account}/video`.
+- `hive profile` changes the name (`--name`) and the handle (`--username`) too, and says
+  when TikTok won't allow it yet (once every 7 and 30 days) or the handle is taken.
+
 ## 0.20.0 (2026-12-15)
 
 - `hive clips auto` writes each agent's step in `events.jsonl` beside the clips, one JSON line

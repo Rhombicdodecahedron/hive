@@ -75,7 +75,14 @@ scroll them: views, likes, comments, shares and saves of each, with the start of
 
 `hive profile @yourpage --bio "Clips every day" --photo face.jpg` changes the account's bio
 and profile photo from TikTok's "Edit profile" (the photo is never posted to the Story);
-`--draft` does everything but Save, and with neither it only reads the name and bio.
+`--name` and `--username` change the name and the handle (TikTok allows it once every 7 and
+30 days: until then hive says the date it gives). `--draft` does everything but Save, and
+with none of them it only reads the name, username and bio.
+
+`hive video @yourpage --private` sets the newest video to "Only you" (`--friends`,
+`--public` the others); `--nth 3` or `--caption "The start of its caption"` picks another,
+`--delete` deletes it (TikTok asks first, hive answers Delete), `--all --private` hides every
+video in the Videos tab one after the other, and `--draft` stops before the last tap.
 
 To add an account to a phone from the computer, `hive sign-in you@example.com`: Hive goes
 through TikTok's "Add account" with that address, TikTok mails a code, you type it in the

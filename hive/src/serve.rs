@@ -8,8 +8,10 @@
 //!   POST   /api/phones/{serial}/wake|sleep
 //!   GET    /api/phones/{serial}/screen.png
 //!   POST   /api/posts                      post now: {account, files, caption…}  → job
-//!   POST   /api/accounts/{account}/profile {bio?, photo?, draft?}: change the bio, the photo
-//!                                          (a path, from /api/uploads); neither: read → job
+//!   POST   /api/accounts/{account}/profile {name?, username?, bio?, photo?, draft?}: change
+//!                                          them (photo: a path, from /api/uploads); none: read → job
+//!   POST   /api/accounts/{account}/video   {nth? | caption? | all?, visibility | delete, draft?}:
+//!                                          who can see a video, or delete it          → job
 //!   GET    /api/jobs, /api/jobs/{id}
 //!   GET    /api/queue
 //!   POST   /api/queue                      plan a post: {…, at}                  → entry
@@ -23,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 use hive_core::{Cancel, Error, Handle, Media, Post, Serial, Visibility};
+use hive_tiktok::{PostAction, Which};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -839,6 +842,8 @@ fn route(state: &Shared, method: &Method, parts: &[&str], body: &str) -> Result<
             let account = Handle::new(account)?;
             let v: Value = serde_json::from_str(if body.trim().is_empty() { "{}" } else { body })
                 .context("the body isn't JSON")?;
+            let name = v["name"].as_str().map(str::to_owned);
+            let username = v["username"].as_str().map(str::to_owned);
             let bio = v["bio"].as_str().map(str::to_owned);
             let photo = v["photo"].as_str().map(PathBuf::from);
             let draft = v["draft"].as_bool().unwrap_or(false);
@@ -851,19 +856,23 @@ fn route(state: &Shared, method: &Method, parts: &[&str], body: &str) -> Result<
                     p.display()
                 ))));
             }
-            let label = match (&bio, &photo) {
-                (None, None) => format!("read @{account}'s profile"),
-                _ => format!("change @{account}'s profile"),
+            let reading = name.is_none() && username.is_none() && bio.is_none() && photo.is_none();
+            let label = if reading {
+                format!("read @{account}'s profile")
+            } else {
+                format!("change @{account}'s profile")
             };
             let id = state.start_job("profile", label, None, move |st, cancel, say| {
                 cancel.check()?;
-                if bio.is_none() && photo.is_none() {
+                if reading {
                     let seen = st.hive.profile(&account, only.as_ref(), false, say)?;
                     return Ok(json!({"account": account, "after": seen}));
                 }
                 let report = st.hive.change_profile(
                     &account,
                     only.as_ref(),
+                    name,
+                    username,
                     bio,
                     photo.as_deref(),
                     draft,
@@ -874,6 +883,54 @@ fn route(state: &Shared, method: &Method, parts: &[&str], body: &str) -> Result<
                 } else {
                     "profile left for you to finish"
                 });
+                Ok(serde_json::to_value(report)?)
+            });
+            (202, json!({"job": id}))
+        }
+        (Method::Post, ["api", "accounts", account, "video"]) => {
+            let account = Handle::new(account)?;
+            let v: Value = serde_json::from_str(body).context("the body isn't JSON")?;
+            let draft = v["draft"].as_bool().unwrap_or(false);
+            let only = v["phone"].as_str().map(Serial::new).transpose()?;
+            let action = if v["delete"].as_bool() == Some(true) {
+                PostAction::Delete
+            } else {
+                let vis = v["visibility"].as_str().ok_or_else(|| {
+                    anyhow!(Error::Invalid(
+                        "say \"visibility\" (everyone, friends, only_you) or \"delete\": true"
+                            .into()
+                    ))
+                })?;
+                PostAction::Show(vis.parse::<Visibility>()?)
+            };
+            let all = v["all"].as_bool() == Some(true);
+            if all && action != PostAction::Show(Visibility::OnlyYou) {
+                return Err(anyhow!(Error::Invalid(
+                    "\"all\" goes with \"visibility\": \"only_you\" only".into()
+                )));
+            }
+            let which = match v["caption"].as_str() {
+                Some(c) => Which::Caption(c.to_owned()),
+                None => Which::Nth(v["nth"].as_u64().unwrap_or(1).max(1) as usize),
+            };
+            let label = match (all, action) {
+                (true, _) => format!("hide every video of @{account}"),
+                (false, PostAction::Delete) => format!("delete a video of @{account}"),
+                (false, PostAction::Show(_)) => format!("change who sees a video of @{account}"),
+            };
+            let id = state.start_job("video", label, None, move |st, cancel, say| {
+                cancel.check()?;
+                if all {
+                    let done = st.hive.hide_all(&account, only.as_ref(), draft, say)?;
+                    say(&format!(
+                        "{} videos changed",
+                        done.iter().filter(|d| d.done).count()
+                    ));
+                    return Ok(json!({"account": account, "videos": done}));
+                }
+                let report =
+                    st.hive
+                        .change_post(&account, only.as_ref(), &which, action, draft, say)?;
                 Ok(serde_json::to_value(report)?)
             });
             (202, json!({"job": id}))

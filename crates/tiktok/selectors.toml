@@ -49,6 +49,16 @@ crop_screen = 'new UiSelector().text("Crop")'
 crop_story_ticked = 'new UiSelector().className("android.widget.CheckBox").checked(true)'
 crop_save = 'new UiSelector().className("android.widget.Button").text("Save")'
 crop_cancel = 'new UiSelector().className("android.widget.Button").text("Cancel")'
+# A tap on Name or Username opens its own screen: one box, Cancel and Save (as the bio's). Save
+# asks "Set nickname?" (and, for the username, the same kind of question): Confirm.
+field_box = 'new UiSelector().className("android.widget.EditText")'
+field_save = 'new UiSelector().text("Save")'
+field_cancel = 'new UiSelector().text("Cancel")'
+field_confirm = 'new UiSelector().text("Confirm")'
+# The username changes once every 30 days: until then its screen says so, with the date.
+username_locked = 'new UiSelector().textMatches("(?s).*change it again after.*")'
+name_max = 30
+username_max = 24
 
 [sign_in]
 # "Switch account" ends with "Add account".
@@ -103,6 +113,26 @@ favorites_desc = "Add or remove this video from Favorites."
 # The caption, cut with "…more" when long.
 caption_id = ":id/desc"
 cut = "more"
+# The video's Share button opens a sheet whose last row scrolls sideways; on one's own video it
+# holds "Privacy settings" and "Delete" (each a content-desc on its button).
+share = 'new UiSelector().descriptionStartsWith("Share video")'
+privacy_settings = 'new UiSelector().description("Privacy settings")'
+delete = 'new UiSelector().description("Delete")'
+# "Privacy settings": "Who can view this post" with the same three names as the post screen
+# (post_screen.visibility_names), the one chosen ticked by a radio button on its line. The
+# sheet's Close (top right) leaves it.
+privacy_sheet = 'new UiSelector().text("Who can view this post")'
+radio_checked = 'new UiSelector().className("android.widget.RadioButton").checked(true)'
+sheet_close = 'new UiSelector().description("Close")'
+# A long press on a video in the profile's grid opens its preview with a short menu: "Pin to
+# top", "Make private", "Share". Quicker than the Share sheet for "Only you". The menu is a
+# window of its own, which a UiSelector doesn't search: this one is an XPath.
+long_press_ms = 1500
+make_private = "//*[@text='Make private']"
+# Delete asks first; its Delete deletes, Cancel leaves the video as it was.
+delete_asks = 'new UiSelector().textMatches("(?is).*delete.*[?].*")'
+delete_confirm = 'new UiSelector().text("Delete")'
+delete_cancel = 'new UiSelector().text("Cancel")'
 
 [picker]
 create = 'new UiSelector().description("Create")'

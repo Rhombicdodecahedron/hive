@@ -32,6 +32,14 @@ pub struct Profile {
     pub crop_story_ticked: String,
     pub crop_save: String,
     pub crop_cancel: String,
+    /// Name's and Username's own screens: their box, Save, Cancel, and Save's question.
+    pub field_box: String,
+    pub field_save: String,
+    pub field_cancel: String,
+    pub field_confirm: String,
+    pub username_locked: String,
+    pub name_max: usize,
+    pub username_max: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -72,6 +80,20 @@ pub struct OwnPosts {
     /// The analysis's tabs read after its overview.
     #[serde(default = "insights_tabs")]
     pub insights_tabs: Vec<String>,
+    /// The video's Share sheet, and in it what changes who sees it or deletes it.
+    pub share: String,
+    pub privacy_settings: String,
+    pub delete: String,
+    pub privacy_sheet: String,
+    pub radio_checked: String,
+    pub sheet_close: String,
+    pub delete_asks: String,
+    pub delete_confirm: String,
+    pub delete_cancel: String,
+    /// A long press on a grid's video, and its menu's "Make private" (an XPath: the menu is
+    /// a window of its own).
+    pub long_press_ms: u32,
+    pub make_private: String,
 }
 
 fn screen_readers() -> Vec<String> {

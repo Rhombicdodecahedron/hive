@@ -231,6 +231,22 @@ impl Ui for Session {
         .map(drop)
     }
 
+    fn all_windows(&mut self, on: bool) -> Result<()> {
+        self.post(
+            "/appium/settings",
+            json!({"settings": {"enableMultiWindows": on}}),
+        )
+        .map(drop)
+    }
+
+    fn long_press(&mut self, x: i32, y: i32, ms: u32) -> Result<()> {
+        self.post(
+            "/appium/gestures/long_click",
+            json!({"offset": {"x": x, "y": y}, "duration": ms}),
+        )
+        .map(drop)
+    }
+
     fn drag(&mut self, from: (i32, i32), to: (i32, i32), speed: u32) -> Result<()> {
         self.post(
             "/appium/gestures/drag",

@@ -12,9 +12,11 @@ use hive_adb::{
 };
 use hive_core::{
     Cancel, Device, Error, Handle, Media, Phone, PhoneMemory, PhoneNotes, Post, PostReport, Serial,
-    choose_phones,
+    Visibility, choose_phones,
 };
-use hive_tiktok::{App, OwnPost, ProfileChange, ProfileReport, ProfileSeen, TikTok};
+use hive_tiktok::{
+    App, OwnPost, PostAction, PostChange, ProfileChange, ProfileReport, ProfileSeen, TikTok, Which,
+};
 use hive_uia2::{Session, ensure_installed};
 use jiff::Zoned;
 use serde::Serialize;
@@ -551,12 +553,15 @@ impl Hive {
         })
     }
 
-    /// Change the account's bio and photo from "Edit profile". The photo is pushed into the
-    /// phone's gallery for the picker, and taken out again once it's done.
+    /// Change the account's name, username, bio and photo from "Edit profile". The photo is
+    /// pushed into the phone's gallery for the picker, and taken out again once it's done.
+    #[allow(clippy::too_many_arguments)]
     pub fn change_profile(
         &self,
         account: &Handle,
         only: Option<&Serial>,
+        name: Option<String>,
+        username: Option<String>,
         bio: Option<String>,
         photo: Option<&std::path::Path>,
         draft: bool,
@@ -576,6 +581,8 @@ impl Hive {
             }
         }
         let change = ProfileChange {
+            name,
+            username,
             bio,
             photo: photo.is_some(),
             draft,
@@ -599,6 +606,57 @@ impl Hive {
                 remove_from_gallery(tt.device(), pushed);
             }
             report
+        })
+    }
+
+    /// Change who can see one of the account's videos, or delete it, on a phone holding it.
+    pub fn change_post(
+        &self,
+        account: &Handle,
+        only: Option<&Serial>,
+        which: &Which,
+        action: PostAction,
+        draft: bool,
+        say: &mut dyn FnMut(&str),
+    ) -> Result<PostChange, Error> {
+        self.on_account_phone(account, only, false, say, |tt| {
+            tt.change_post(account, which, action, draft)
+        })
+    }
+
+    /// Every video still in the account's Videos tab set to "Only you", newest first: each one
+    /// leaves the tab once private, so the newest is always the next. Stops at the first that
+    /// doesn't change, or that stays in the tab. A draft goes through the first only.
+    pub fn hide_all(
+        &self,
+        account: &Handle,
+        only: Option<&Serial>,
+        draft: bool,
+        say: &mut dyn FnMut(&str),
+    ) -> Result<Vec<PostChange>, Error> {
+        self.on_account_phone(account, only, false, say, |tt| {
+            let mut done: Vec<PostChange> = Vec::new();
+            loop {
+                let r = match tt.change_post(
+                    account,
+                    &Which::Nth(1),
+                    PostAction::Show(Visibility::OnlyYou),
+                    draft,
+                ) {
+                    Ok(r) => r,
+                    // nothing left in the Videos tab
+                    Err(Error::Invalid(_)) => break,
+                    Err(e) => return Err(e),
+                };
+                // private already yet still in the tab: going on would loop on it
+                let stuck = r.notes.iter().any(|n| n.ends_with("already"));
+                let stop = draft || !r.done || stuck;
+                done.push(r);
+                if stop {
+                    break;
+                }
+            }
+            Ok(done)
         })
     }
 

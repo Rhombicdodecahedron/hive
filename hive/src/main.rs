@@ -14,6 +14,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use hive_core::{Handle, Media, Post, Serial, Visibility};
+use hive_tiktok::{PostAction, Which};
 
 use crate::engine::Hive;
 use crate::queue::{Queue, local, parse_time};
@@ -127,12 +128,18 @@ enum Command {
         #[arg(long)]
         phone: Option<Serial>,
     },
-    /// The account's name and bio as "Edit profile" shows them; with --bio or --photo, change
-    /// them.
+    /// The account's name and bio as "Edit profile" shows them; with --name, --username, --bio
+    /// or --photo, change them.
     Profile {
         account: Handle,
         #[arg(long)]
         phone: Option<Serial>,
+        /// The new name shown above the "@handle" (TikTok lets it change once every 7 days).
+        #[arg(long)]
+        name: Option<String>,
+        /// The new handle, without its "@" (once every 30 days): the account goes by it after.
+        #[arg(long)]
+        username: Option<String>,
         /// The new bio (up to 160 characters; "" empties it).
         #[arg(long)]
         bio: Option<String>,
@@ -145,6 +152,37 @@ enum Command {
         /// Only reading: leave the phone on "Edit profile" (to read it with `hive screen --xml`).
         #[arg(long)]
         stay: bool,
+    },
+    /// Change who can see one of the account's videos, or delete it. The video is the newest
+    /// (--nth 1, the default), or the one whose caption starts with --caption.
+    Video {
+        account: Handle,
+        /// Its place in the Videos tab, newest first.
+        #[arg(long, conflicts_with_all = ["caption", "all"])]
+        nth: Option<usize>,
+        /// The start of its caption, as TikTok shows it.
+        #[arg(long, conflicts_with = "all")]
+        caption: Option<String>,
+        /// Every video in the Videos tab, one after the other (with --private only).
+        #[arg(long)]
+        all: bool,
+        /// Only you can see it.
+        #[arg(long, group = "action")]
+        private: bool,
+        /// Only your friends can see it.
+        #[arg(long, group = "action")]
+        friends: bool,
+        /// Everyone can see it.
+        #[arg(long, group = "action")]
+        public: bool,
+        /// Delete it for good (TikTok asks to confirm: hive answers Delete).
+        #[arg(long, group = "action")]
+        delete: bool,
+        /// Every step but the last tap.
+        #[arg(long)]
+        draft: bool,
+        #[arg(long)]
+        phone: Option<Serial>,
     },
     /// A picture of the phone's screen, or its UI elements as XML (to fix a selector).
     Screen {
@@ -418,6 +456,8 @@ fn run(cli: Cli) -> Result<()> {
         Command::Profile {
             account,
             phone,
+            name,
+            username,
             bio,
             photo,
             draft,
@@ -425,18 +465,62 @@ fn run(cli: Cli) -> Result<()> {
         } => {
             let hive = Hive::open()?;
             let mut say = |s: &str| eprintln!("{s}");
-            if bio.is_none() && photo.is_none() {
+            if name.is_none() && username.is_none() && bio.is_none() && photo.is_none() {
                 let seen = hive.profile(&account, phone.as_ref(), stay, &mut say)?;
                 println!("{}", serde_json::to_string_pretty(&seen)?);
             } else {
                 let report = hive.change_profile(
                     &account,
                     phone.as_ref(),
+                    name,
+                    username,
                     bio,
                     photo.as_deref(),
                     draft,
                     &mut say,
                 )?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+        }
+        Command::Video {
+            account,
+            nth,
+            caption,
+            all,
+            private,
+            friends,
+            public,
+            delete,
+            draft,
+            phone,
+        } => {
+            let action = if delete {
+                PostAction::Delete
+            } else if private {
+                PostAction::Show(Visibility::OnlyYou)
+            } else if friends {
+                PostAction::Show(Visibility::Friends)
+            } else if public {
+                PostAction::Show(Visibility::Everyone)
+            } else {
+                bail!("say what to do with it: --private, --friends, --public or --delete");
+            };
+            let hive = Hive::open()?;
+            let mut say = |s: &str| eprintln!("{s}");
+            if all {
+                // the others stay in the Videos tab, deleting all is never one command
+                if action != PostAction::Show(Visibility::OnlyYou) {
+                    bail!("--all goes with --private only");
+                }
+                let done = hive.hide_all(&account, phone.as_ref(), draft, &mut say)?;
+                println!("{}", serde_json::to_string_pretty(&done)?);
+            } else {
+                let which = match caption {
+                    Some(c) => Which::Caption(c),
+                    None => Which::Nth(nth.unwrap_or(1).max(1)),
+                };
+                let report =
+                    hive.change_post(&account, phone.as_ref(), &which, action, draft, &mut say)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
         }

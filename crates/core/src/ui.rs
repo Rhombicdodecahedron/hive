@@ -77,6 +77,8 @@ pub trait Ui {
     /// Replace what a text box holds with `text`.
     fn set_text(&mut self, el: &ElementId, text: &str) -> Result<()>;
     fn tap(&mut self, x: i32, y: i32) -> Result<()>;
+    /// A finger held down at one point for `ms` (TikTok's menus on a long press).
+    fn long_press(&mut self, x: i32, y: i32, ms: u32) -> Result<()>;
     /// A slow drag that doesn't fling.
     fn drag(&mut self, from: (i32, i32), to: (i32, i32), speed: u32) -> Result<()>;
     fn swipe(&mut self, area: Rect, direction: Direction) -> Result<()>;
@@ -88,6 +90,12 @@ pub trait Ui {
     /// Connect to the phone's accessibility anew: an app that listens for it (TikTok's analysis)
     /// looks at what is switched on again. Nothing for a session that can't.
     fn reconnect(&mut self) -> Result<()> {
+        Ok(())
+    }
+    /// Whether finding looks in every window on the screen, not only the app's: a popup menu
+    /// (TikTok's long press menu) is a window of its own. Off by default, so nothing else is
+    /// found by mistake.
+    fn all_windows(&mut self, _on: bool) -> Result<()> {
         Ok(())
     }
 }

@@ -56,12 +56,18 @@ fn fills(grid: Rect, boxes: &[Rect]) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct ProfileSeen {
     pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
     pub bio: Option<String>,
 }
 
 /// What to change on the account's profile: the photo is the newest picture in the gallery.
 #[derive(Debug, Clone, Default)]
 pub struct ProfileChange {
+    /// The name shown above the "@handle" (TikTok lets it change once every 7 days).
+    pub name: Option<String>,
+    /// The handle itself, without its "@" (once every 30 days).
+    pub username: Option<String>,
     pub bio: Option<String>,
     pub photo: bool,
     pub draft: bool,
@@ -72,6 +78,69 @@ pub struct ProfileChange {
 pub struct ProfileReport {
     pub before: ProfileSeen,
     pub after: ProfileSeen,
+    pub notes: Vec<String>,
+    pub problems: Vec<String>,
+}
+
+/// Which of the account's own videos, as its Videos tab lists them (newest first).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Which {
+    /// 1 is the newest.
+    Nth(usize),
+    /// The video whose caption starts with this (case and spaces aside).
+    Caption(String),
+}
+
+fn squashed(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// How many videos a caption is looked for in before giving up.
+const LOOK_AT: usize = 80;
+
+impl Which {
+    fn is(&self, p: &OwnPost, nth: usize) -> bool {
+        match self {
+            Which::Nth(n) => *n == nth,
+            Which::Caption(want) => {
+                let (want, shown) = (squashed(want), squashed(&p.caption));
+                !want.is_empty()
+                    && (shown.starts_with(&want)
+                        || p.cut && !shown.is_empty() && want.starts_with(&shown))
+            }
+        }
+    }
+
+    fn past(&self, seen: usize) -> bool {
+        match self {
+            Which::Nth(n) => seen >= *n,
+            Which::Caption(_) => seen >= LOOK_AT,
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Which::Nth(n) => format!("number {n}, newest first"),
+            Which::Caption(c) => format!("caption starting \"{c}\""),
+        }
+    }
+}
+
+/// What to do with one of the account's own videos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostAction {
+    Show(Visibility),
+    Delete,
+}
+
+/// The video changed (its caption as shown), and how it went.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct PostChange {
+    pub caption: String,
+    pub done: bool,
     pub notes: Vec<String>,
     pub problems: Vec<String>,
 }
@@ -543,6 +612,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         });
         Ok(ProfileSeen {
             name: self.row_text(&p.name_row)?,
+            username: self.row_text(&p.username_row)?,
             bio,
         })
     }
@@ -555,6 +625,44 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             before: self.read_edit_profile()?,
             ..Default::default()
         };
+        if let Some(name) = &change.name {
+            let name = name.trim();
+            if name.is_empty() || name.chars().count() > p.name_max {
+                return Err(Error::Invalid(format!(
+                    "a name holds 1 to {} characters, this one has {}",
+                    p.name_max,
+                    name.chars().count()
+                )));
+            }
+            if report.before.name.as_deref() == Some(name) {
+                report.notes.push("the name was already that".into());
+            } else {
+                self.change_field(&p.name_row, "name", name, change.draft, &mut report)?;
+            }
+        }
+        if let Some(username) = &change.username {
+            let username = username.trim().trim_start_matches('@');
+            // letters, digits, "_" and "." only: what a handle may hold
+            Handle::new(username)?;
+            if username.chars().count() > p.username_max {
+                return Err(Error::Invalid(format!(
+                    "a username holds at most {} characters, this one has {}",
+                    p.username_max,
+                    username.chars().count()
+                )));
+            }
+            if report.before.username.as_deref() == Some(username) {
+                report.notes.push("the username was already that".into());
+            } else {
+                self.change_field(
+                    &p.username_row,
+                    "username",
+                    username,
+                    change.draft,
+                    &mut report,
+                )?;
+            }
+        }
         if let Some(bio) = &change.bio {
             let bio = bio.trim();
             if bio.chars().count() > p.bio_max {
@@ -574,6 +682,33 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             self.change_photo(change.draft, &mut report)?;
         }
         report.after = self.read_edit_profile()?;
+        if !change.draft {
+            for (what, want, shown) in [
+                ("name", &change.name, &report.after.name),
+                ("username", &change.username, &report.after.username),
+            ] {
+                let want = want.as_deref().map(|w| w.trim().trim_start_matches('@'));
+                if let Some(want) = want
+                    && shown.as_deref() != Some(want)
+                    && !report.problems.iter().any(|p| {
+                        p.contains(&format!("the {what} ")) || p.contains(&format!("the {what}'s"))
+                    })
+                {
+                    report.problems.push(format!(
+                        "the {what} shows \"{}\" after Save: check the profile",
+                        shown.clone().unwrap_or_default()
+                    ));
+                }
+            }
+            if let Some(u) = &change.username
+                && report.after.username.as_deref() == Some(u.trim().trim_start_matches('@'))
+            {
+                report.notes.push(format!(
+                    "the account is @{} now: hive and the apps using it know it by that handle from here on",
+                    u.trim().trim_start_matches('@')
+                ));
+            }
+        }
         if let (Some(want), false) = (&change.bio, change.draft) {
             let shown = report.after.bio.clone().unwrap_or_default();
             if !same_bio(want.trim(), &shown) {
@@ -583,6 +718,83 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             }
         }
         Ok(report)
+    }
+
+    /// Name or Username: its row opens a screen with one box; Save asks to confirm. A draft
+    /// types it, then Cancel. A username TikTok won't take yet (once every 30 days), or at all
+    /// (taken), is a problem in the report, and the screen is left as it was.
+    fn change_field(
+        &mut self,
+        row: &str,
+        what: &str,
+        value: &str,
+        draft: bool,
+        report: &mut ProfileReport,
+    ) -> Result<()> {
+        let (t, p) = (self.app.timeouts.clone(), self.app.profile.clone());
+        let Some(r) = self.find1(row, t.field)? else {
+            return Err(Error::App(format!("no {what} row in \"Edit profile\"")));
+        };
+        (self.say)(&format!("changing the {what}"));
+        self.tap(&r)?;
+        let Some(field) = self.find1(&p.field_box, t.launch)? else {
+            return Err(Error::App(format!("the {what}'s box didn't open")));
+        };
+        if let Some(lock) = self.find1(&p.username_locked, 0.0)? {
+            let says = self.ui.text(&lock)?.trim().to_owned();
+            report.problems.push(format!(
+                "the {what} can't change yet: TikTok says \"{says}\""
+            ));
+            return self.leave_field(what);
+        }
+        self.tap(&field)?;
+        self.ui.set_text(&field, value)?;
+        if draft {
+            self.leave_field(what)?;
+            report
+                .notes
+                .push(format!("draft: the {what} was typed, then Cancel"));
+            return Ok(());
+        }
+        let Some(save) = self.find1(&p.field_save, t.field)? else {
+            report.problems.push(format!(
+                "no Save on the {what}'s screen: nothing was changed"
+            ));
+            return self.leave_field(what);
+        };
+        self.tap(&save)?;
+        if let Some(confirm) = self.find1(&p.field_confirm, t.field)? {
+            self.tap(&confirm)?;
+        }
+        if self.find1(&p.username_row, t.launch)?.is_none() {
+            // Save did nothing: TikTok refused the value (a username already taken)
+            report.problems.push(format!(
+                "TikTok didn't take the {what} \"{value}\" (already taken?): nothing was changed"
+            ));
+            return self.leave_field(what);
+        }
+        report.notes.push(format!("{what} saved"));
+        Ok(())
+    }
+
+    /// Out of a Name or Username screen without saving, back on "Edit profile".
+    fn leave_field(&mut self, what: &str) -> Result<()> {
+        let (t, p) = (self.app.timeouts.clone(), self.app.profile.clone());
+        if let Some(cancel) = self.find1(&p.field_cancel, t.field)? {
+            self.tap(&cancel)?;
+        } else {
+            self.back()?;
+        }
+        // Cancel once something was typed may ask whether to keep it: no
+        if let Some(discard) = self.find1(&p.bio_discard, 1.0)? {
+            self.tap(&discard)?;
+        }
+        if self.find1(&p.username_row, t.launch)?.is_none() {
+            return Err(Error::App(format!(
+                "the {what}'s screen didn't close: look at the phone"
+            )));
+        }
+        Ok(())
     }
 
     fn change_bio(&mut self, bio: &str, draft: bool, report: &mut ProfileReport) -> Result<()> {
@@ -1052,6 +1264,367 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         }
         self.back()?;
         Ok(posts)
+    }
+
+    /// Change who can see one of the account's own videos, or delete it. The video is found by
+    /// its place (newest first) or its caption's start, opened from the profile, and changed
+    /// from its Share sheet. A draft goes as far as the last tap and leaves it untapped.
+    pub fn change_post(
+        &mut self,
+        handle: &Handle,
+        which: &Which,
+        action: PostAction,
+        draft: bool,
+    ) -> Result<PostChange> {
+        self.launch()?;
+        self.switch_to(handle)?;
+        if let (PostAction::Show(Visibility::OnlyYou), Which::Nth(n)) = (action, which) {
+            let mut report = PostChange::default();
+            if self.make_private_from_grid(*n, draft, &mut report)? {
+                return Ok(report);
+            }
+        }
+        let post = self.open_own_post(handle, which)?;
+        let mut report = PostChange {
+            caption: post.caption.clone(),
+            ..Default::default()
+        };
+        match action {
+            PostAction::Show(v) => self.set_post_visibility(v, draft, &mut report)?,
+            PostAction::Delete => self.delete_post(draft, &mut report)?,
+        }
+        // out of the player, back on the profile
+        let p = self.app.profile.clone();
+        for _ in 0..3 {
+            if self.find1(&p.account_label, 1.0)?.is_some() {
+                break;
+            }
+            self.back()?;
+        }
+        Ok(report)
+    }
+
+    /// "Only you" the short way: a long press on the video in the profile's grid opens a menu
+    /// with "Make private"; once tapped, the video leaves the Videos tab. False when the video
+    /// isn't on screen or the menu has no "Make private": the Share sheet does it then.
+    fn make_private_from_grid(
+        &mut self,
+        nth: usize,
+        draft: bool,
+        report: &mut PostChange,
+    ) -> Result<bool> {
+        let t = self.app.timeouts.clone();
+        let o = self.app.own_posts.clone();
+        self.find1(&o.tile_views, t.launch)?;
+        let tiles = self.grid_tiles()?;
+        let Some(r) = tiles.get(nth.saturating_sub(1)).copied() else {
+            return Ok(false);
+        };
+        let (_, h) = self.ui.screen_size()?;
+        // a tile cut by the bottom bar: the Share sheet finds it by swiping instead
+        if r.bottom() > h * 85 / 100 {
+            return Ok(false);
+        }
+        let (x, y) = r.center();
+        self.pause();
+        self.cancel.check()?;
+        self.ui.long_press(x, y, o.long_press_ms)?;
+        // the menu is a window of its own: looked for there, then back to TikTok's only
+        self.ui.all_windows(true)?;
+        let found = self.find(&[Selector::XPath(o.make_private.clone())], t.field);
+        let found = match found {
+            Ok(Some(item)) if !draft => {
+                (self.say)("making it private from the grid");
+                self.tap(&item).map(|_| true)
+            }
+            other => other.map(|f| f.is_some()),
+        };
+        self.ui.all_windows(false)?;
+        let found = found?;
+        if !found {
+            // a plain tap opened the video, or the menu has no such line
+            self.back()?;
+            self.find1(&self.app.profile.account_label.clone(), t.field)?;
+            return Ok(false);
+        }
+        report.caption = format!("video {nth} of the Videos tab");
+        if draft {
+            self.back()?;
+            report
+                .notes
+                .push("draft: the long press menu opened, \"Make private\" left untapped".into());
+            return Ok(true);
+        }
+        // it leaves the tab: one tile fewer
+        let deadline = Instant::now() + App::secs(t.video);
+        loop {
+            self.cancel.check()?;
+            // only counted: the grid redraws meanwhile, its tiles go stale before their box is read
+            if self.ui.find_all(&sel(&o.tile_views), None)?.len() < tiles.len() {
+                report.notes.push("now \"Only you\"".into());
+                report.done = true;
+                return Ok(true);
+            }
+            if Instant::now() >= deadline {
+                report.problems.push(
+                    "the video stayed in the Videos tab after \"Make private\": check it yourself"
+                        .into(),
+                );
+                return Ok(true);
+            }
+            thread::sleep(POLL);
+        }
+    }
+
+    /// The profile grid's videos, top to bottom then left to right; read again when the grid
+    /// redraws mid-read.
+    fn grid_tiles(&mut self) -> Result<Vec<Rect>> {
+        let o = self.app.own_posts.clone();
+        let mut last = None;
+        for _ in 0..REDRAWS {
+            let read = (|| -> Result<Vec<(ElementId, Rect)>> {
+                let mut v = Vec::new();
+                for e in self.ui.find_all(&sel(&o.tile_views), None)? {
+                    let r = self.ui.rect(&e)?;
+                    v.push((e, r));
+                }
+                Ok(v)
+            })();
+            match read {
+                Ok(v) => return Ok(in_order(v).into_iter().map(|(_, r)| r).collect()),
+                Err(e) => last = Some(e),
+            }
+            thread::sleep(POLL);
+        }
+        Err(last.unwrap_or_else(|| Error::App("the profile's grid didn't settle".into())))
+    }
+
+    /// The video `which` names, open in the player: the grid's first opened, then a swipe up
+    /// for each next one until it is found.
+    fn open_own_post(&mut self, handle: &Handle, which: &Which) -> Result<OwnPost> {
+        let t = self.app.timeouts.clone();
+        let o = self.app.own_posts.clone();
+        self.find1(&o.tile_views, t.launch)?;
+        let tiles = {
+            let mut v = Vec::new();
+            for e in self.ui.find_all(&sel(&o.tile_views), None)? {
+                let r = self.ui.rect(&e)?;
+                v.push((e, r));
+            }
+            in_order(v)
+        };
+        let Some((first, _)) = tiles.into_iter().next() else {
+            return Err(Error::Invalid(format!(
+                "@{handle} has no video in its Videos tab"
+            )));
+        };
+        self.tap(&first)?;
+        if self.find1(&o.own_marker, t.video)?.is_none() {
+            return Err(Error::App(
+                "the video didn't open from the profile: look at the phone".into(),
+            ));
+        }
+        let (w, h) = self.ui.screen_size()?;
+        let mut last: Option<OwnPost> = None;
+        let mut seen = 0usize;
+        loop {
+            let deadline = Instant::now() + App::secs(t.video);
+            let next = loop {
+                self.cancel.check()?;
+                let p = read_player(&screen::nodes(&self.ui.source()?), &o);
+                if p.is_some() && p != last {
+                    break p;
+                }
+                if Instant::now() >= deadline {
+                    break None;
+                }
+                thread::sleep(POLL);
+            };
+            let Some(p) = next else { break };
+            seen += 1;
+            if which.is(&p, seen) {
+                (self.say)(&format!(
+                    "found it: {}",
+                    p.caption.chars().take(50).collect::<String>()
+                ));
+                return Ok(p);
+            }
+            last = Some(p);
+            if which.past(seen) {
+                break;
+            }
+            self.pause();
+            self.ui.swipe(
+                Rect {
+                    x: w / 10,
+                    y: h / 4,
+                    width: w * 8 / 10,
+                    height: h / 2,
+                },
+                Direction::Up,
+            )?;
+        }
+        self.back()?;
+        Err(Error::Invalid(format!(
+            "@{handle} has no such video ({}): {seen} looked at",
+            which.describe()
+        )))
+    }
+
+    /// From the open video: its Share sheet, then `item` in the sheet's last row, which
+    /// scrolls sideways (left first, then back right). False when it isn't there.
+    fn tap_in_share_sheet(&mut self, item: &str) -> Result<bool> {
+        let t = self.app.timeouts.clone();
+        let o = self.app.own_posts.clone();
+        let Some(share) = self.find1(&o.share, t.field)? else {
+            return Err(Error::App("the video's Share button wasn't there".into()));
+        };
+        self.tap(&share)?;
+        let (w, h) = self.ui.screen_size()?;
+        for k in 0..12 {
+            if let Some(e) = self.find1(item, if k == 0 { t.field } else { 0.0 })? {
+                self.tap(&e)?;
+                return Ok(true);
+            }
+            // the last row: the lowest buttons named by a description
+            let row = screen::nodes(&self.ui.source()?)
+                .into_iter()
+                .filter(|n| !n.desc.is_empty() && n.rect.y > h / 2)
+                .map(|n| n.rect.y + n.rect.height / 2)
+                .max();
+            let Some(y) = row else { break };
+            let (from, to) = if k < 6 {
+                (w * 85 / 100, w * 40 / 100)
+            } else {
+                (w * 15 / 100, w * 60 / 100)
+            };
+            self.pause();
+            self.ui.drag((from, y), (to, y), 1500)?;
+            thread::sleep(Duration::from_millis(600));
+        }
+        self.back()?;
+        Ok(false)
+    }
+
+    fn set_post_visibility(
+        &mut self,
+        v: Visibility,
+        draft: bool,
+        report: &mut PostChange,
+    ) -> Result<()> {
+        let t = self.app.timeouts.clone();
+        let o = self.app.own_posts.clone();
+        let name = self.app.visibility_name(v).to_owned();
+        if !self.tap_in_share_sheet(&o.privacy_settings)? {
+            report.problems.push(
+                "no \"Privacy settings\" in the video's Share sheet: change it yourself".into(),
+            );
+            return Ok(());
+        }
+        if self.find1(&o.privacy_sheet, t.launch)?.is_none() {
+            return Err(Error::App("\"Privacy settings\" didn't open".into()));
+        }
+        let Some(line) = self.find(&[self.app.visibility_choice(v)], t.field)? else {
+            report.problems.push(format!(
+                "no \"{name}\" in \"Privacy settings\": change it yourself"
+            ));
+            return self.close_sheet();
+        };
+        let ticked = |me: &mut Self| -> Result<bool> {
+            let l = me.ui.rect(&line)?;
+            let middle = l.y + l.height / 2;
+            for r in me.ui.find_all(&sel(&o.radio_checked), None)? {
+                let rr = me.ui.rect(&r)?;
+                if rr.y <= middle && middle <= rr.bottom() {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        if ticked(self)? {
+            report.notes.push(format!("\"{name}\" already"));
+            report.done = true;
+            return self.close_sheet();
+        }
+        if draft {
+            report.notes.push(format!(
+                "draft: \"Privacy settings\" opened, \"{name}\" left untapped"
+            ));
+            return self.close_sheet();
+        }
+        (self.say)(&format!("who can view it: {name}"));
+        self.tap(&line)?;
+        let deadline = Instant::now() + App::secs(t.field);
+        while !ticked(self)? {
+            if Instant::now() >= deadline {
+                report.problems.push(format!(
+                    "\"{name}\" didn't show as chosen: check the video's privacy yourself"
+                ));
+                return self.close_sheet();
+            }
+            thread::sleep(POLL);
+        }
+        report.notes.push(format!("now \"{name}\""));
+        report.done = true;
+        self.close_sheet()
+    }
+
+    fn close_sheet(&mut self) -> Result<()> {
+        let o = self.app.own_posts.clone();
+        match self.find1(&o.sheet_close, 1.0)? {
+            Some(c) => self.tap(&c),
+            None => self.back(),
+        }
+    }
+
+    fn delete_post(&mut self, draft: bool, report: &mut PostChange) -> Result<()> {
+        let t = self.app.timeouts.clone();
+        let o = self.app.own_posts.clone();
+        if !self.tap_in_share_sheet(&o.delete)? {
+            report
+                .problems
+                .push("no Delete in the video's Share sheet: delete it yourself".into());
+            return Ok(());
+        }
+        // Delete asks first: only that question's Delete deletes
+        if self.find1(&o.delete_asks, t.field)?.is_none() {
+            report.problems.push(
+                "TikTok didn't ask to confirm the delete: nothing was deleted, look at the phone"
+                    .into(),
+            );
+            self.back()?;
+            return Ok(());
+        }
+        let button = if draft {
+            &o.delete_cancel
+        } else {
+            &o.delete_confirm
+        };
+        let Some(b) = self.find1(button, t.field)? else {
+            report
+                .problems
+                .push("no button to answer the delete question: look at the phone".into());
+            return Ok(());
+        };
+        if !draft {
+            (self.say)("deleting it");
+        }
+        self.tap(&b)?;
+        if draft {
+            report
+                .notes
+                .push("draft: Delete asked to confirm, answered Cancel".into());
+            return Ok(());
+        }
+        if !self.gone(&o.delete_asks, t.posted)? {
+            report
+                .problems
+                .push("the delete question stayed after Delete: look at the phone".into());
+            return Ok(());
+        }
+        report.notes.push("deleted".into());
+        report.done = true;
+        Ok(())
     }
 
     /// The open video's "Video analysis", read box by box (each tab, scrolled down), then
