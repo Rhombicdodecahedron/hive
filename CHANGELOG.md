@@ -3,6 +3,10 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.18.1 (2026-12-15)
+
+- Two moments the second look recut onto the same scene make one clip, not two.
+
 ## 0.18.0 (2026-12-15)
 
 - The words that carry a clip (a name, a number, the key word, up to 4, picked with the

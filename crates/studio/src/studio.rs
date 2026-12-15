@@ -1462,7 +1462,18 @@ impl Studio {
         }
         let proposed = moments.len();
         say(&format!("{proposed} moments proposed"));
-        let kept = self.judge(video, &notes, moments, opts, say)?;
+        let judged = self.judge(video, &notes, moments, opts, say)?;
+        // the second look recuts: two moments apart when proposed can end up on the same scene
+        let mut kept: Vec<Moment> = Vec::new();
+        for m in judged {
+            match kept.iter().find(|k| k.overlaps(&m)) {
+                Some(k) => say(&format!(
+                    "left out \"{}\": the same scene as \"{}\"",
+                    m.hook, k.hook
+                )),
+                None => kept.push(m),
+            }
+        }
         let left_out = proposed - kept.len();
         let mut made = Vec::new();
         for m in kept {
