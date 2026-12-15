@@ -285,8 +285,9 @@ pub fn captions_of(steps: Vec<Step>, layout: &Layout) -> Vec<String> {
             {
                 *first = format!("{{\\c{tint}}}{first}");
             }
+            // each line pops in, as OpusClip's bounce does: the eye follows the words
             format!(
-                "Dialogue: 0,{},{},Cap,,0,0,0,,{}",
+                "Dialogue: 0,{},{},Cap,,0,0,0,,{{\\fscx82\\fscy82\\t(0,90,\\fscx100\\fscy100)}}{}",
                 ass_time(s.t0),
                 ass_time(s.t1),
                 said.join(" ")
@@ -514,6 +515,7 @@ pub fn filtergraph(
     font: &Path,
     layout: &Layout,
     stream_texts: Option<&StreamTexts>,
+    moves: &Moves,
 ) -> String {
     let (w, h) = (layout.width, layout.height);
     let (band, top) = (layout.band(), layout.band_top());
@@ -529,15 +531,19 @@ pub fn filtergraph(
             layout,
             st,
             stream_texts,
+            moves,
         );
         return g;
     }
     g.push_str(&joined(segments));
     g.push_str(&format!(
-        "[vc]split=2[bgsrc][fgsrc];\
+        "[vc]{lift}split=2[bgsrc][fgsrc];\
          [bgsrc]scale={q}:{qh}:force_original_aspect_ratio=increase,crop={q}:{qh},boxblur=8:2,eq=brightness=-0.12,scale={w}:{h}[bg];\
-         [fgsrc]scale={zw}:{band}:force_original_aspect_ratio=increase,crop={w}:{band}[fg];\
-         [bg][fg]overlay=0:{top}",
+         [fgsrc]scale={zw}:{band}:force_original_aspect_ratio=increase,crop={w}:{band}{push}[fg];\
+         [bg][fg]overlay=0:{top}{shake}",
+        lift = lift(moves),
+        push = push(moves, w, band),
+        shake = shake(moves, w, h),
         q = w / 4,
         qh = h / 4,
         zw = ((f64::from(w) * layout.zoom.max(1.0)) as u32) / 2 * 2,
@@ -560,8 +566,138 @@ pub fn filtergraph(
             escape_path(ass)
         ));
     }
-    g.push_str(",fps=30,format=yuv420p[v];[ac]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB[aout]");
+    g.push_str(",fps=30,format=yuv420p[v];");
+    mix(&mut g, moves, 0.0);
     g
+}
+
+/// The edit's moves for a clip: its beats (from the LLM, and the reactions seen on the
+/// webcam) and the montage around them.
+#[derive(Debug, Clone, Copy)]
+pub struct Moves<'a> {
+    pub beats: &'a [crate::template::Beat],
+    pub montage: &'a crate::edit::Montage,
+}
+
+static NO_MONTAGE: crate::edit::Montage = crate::edit::Montage {
+    punch_ins: Vec::new(),
+    sounds: Vec::new(),
+    lift: false,
+};
+
+impl Default for Moves<'_> {
+    fn default() -> Self {
+        Moves {
+            beats: &[],
+            montage: &NO_MONTAGE,
+        }
+    }
+}
+
+/// How much closer the frame gets over a push in on a peak.
+const PUSH: f64 = 0.22;
+/// How long the push takes to get there.
+const PUSH_IN: f64 = 0.6;
+
+/// How close the picture is at `t`, as an ffmpeg expression: 1 plus each punch in (a cut
+/// closer) and each push in on a peak (slow, then back wide on the next cut). None: never moves.
+pub fn closeness(moves: &Moves) -> Option<String> {
+    let mut terms: Vec<String> = moves
+        .montage
+        .punch_ins
+        .iter()
+        .map(|(a, b)| {
+            format!(
+                "{:.3}*between(t,{a:.2},{b:.2})",
+                crate::edit::PUNCH_IN - 1.0
+            )
+        })
+        .collect();
+    for b in moves.beats.iter().filter(|b| b.kind == "zoom").take(3) {
+        terms.push(format!(
+            "between(t,{a:.2},{e:.2})*{PUSH}*min(1,(t-{a:.2})/{PUSH_IN})",
+            a = b.from,
+            e = b.to
+        ));
+    }
+    (!terms.is_empty()).then(|| format!("(1+{})", terms.join("+")))
+}
+
+/// The moves on a picture `w`×`h` already in place: scaled by `closeness` every frame and
+/// cut back to its size around the middle. Not zoompan: it ignores the timestamps it is given.
+fn push(moves: &Moves, w: u32, h: u32) -> String {
+    let Some(z) = closeness(moves) else {
+        return String::new();
+    };
+    let sw = format!("trunc({w}*{z}/2)*2");
+    let sh = format!("trunc({h}*{z}/2)*2");
+    format!(",scale=w='{sw}':h='{sh}':eval=frame,crop={w}:{h}:x='({sw}-{w})/2':y='({sh}-{h})/2'")
+}
+
+/// The game brightened when it is too dark to see on a phone.
+fn lift(moves: &Moves) -> &'static str {
+    if moves.montage.lift {
+        "eq=gamma=1.45:brightness=0.03:saturation=1.1,"
+    } else {
+        ""
+    }
+}
+
+/// On a jump scare: the picture shakes for a moment and flashes.
+fn shake(moves: &Moves, w: u32, h: u32) -> String {
+    let scares: Vec<&crate::template::Beat> =
+        moves.beats.iter().filter(|b| b.kind == "scare").collect();
+    if scares.is_empty() {
+        return String::new();
+    }
+    let on = scares
+        .iter()
+        .map(|b| format!("between(t,{:.2},{:.2})", b.from, b.to))
+        .collect::<Vec<_>>()
+        .join("+");
+    let mut s = format!(
+        ",crop=w=iw-36:h=ih-36:x='18+if({on},16*sin(t*97),0)':y='18+if({on},16*cos(t*83),0)',scale={w}:{h}"
+    );
+    for b in &scares {
+        s.push_str(&format!(
+            ",drawbox=x=0:y=0:w=iw:h=ih:color=white@0.6:t=fill:enable='between(t,{:.2},{:.2})'",
+            b.from,
+            b.from + 0.1
+        ));
+    }
+    s
+}
+
+/// The sound: the clip's own (padded under an end card `pad` long), the edit's sounds mixed
+/// under it, loudness at -14 LUFS, into [aout].
+fn mix(g: &mut String, moves: &Moves, pad: f64) {
+    let pad = if pad > 0.0 {
+        format!("apad=pad_dur={pad},")
+    } else {
+        String::new()
+    };
+    let sounds = &moves.montage.sounds;
+    if sounds.is_empty() {
+        g.push_str(&format!(
+            "[ac]{pad}loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB[aout]"
+        ));
+        return;
+    }
+    let mut ins = String::new();
+    for (i, s) in sounds.iter().enumerate() {
+        let ms = (s.start * 1000.0).round() as u64;
+        g.push_str(&format!(
+            "amovie='{}',aresample=48000,aformat=channel_layouts=stereo,volume={:.1}dB,adelay={ms}:all=1[sx{i}];",
+            escape_path(&s.file),
+            s.gain
+        ));
+        ins.push_str(&format!("[sx{i}]"));
+    }
+    g.push_str(&format!(
+        "[ac]{pad}aresample=48000,aformat=channel_layouts=stereo[main];[main]{ins}amix=inputs={}:duration=first:normalize=0,\
+         loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB[aout]",
+        sounds.len() + 1
+    ));
 }
 
 /// A stream's clip: the webcam on top, the game under it, the hook where they meet, the
@@ -576,6 +712,7 @@ fn stream_graph(
     layout: &Layout,
     st: &Stream,
     texts: Option<&StreamTexts>,
+    moves: &Moves,
 ) {
     let (w, h) = (layout.width, layout.height);
     let cam = st.cam_height(layout);
@@ -583,12 +720,23 @@ fn stream_graph(
     let n = st.webcams.len();
     let tile = st.tile(layout);
     let length: f64 = segments.iter().map(Segment::len).sum();
+    // the face big on a reaction: the first webcam, over the middle of the screen
+    let faces: Vec<&crate::template::Beat> = moves
+        .beats
+        .iter()
+        .filter(|b| b.kind == "face" || b.kind == "cam")
+        .take(3)
+        .collect();
     g.push_str(&joined(segments));
-    g.push_str(&format!("[vc]split={}", n + 1));
+    g.push_str(&format!("[vc]split={}", n + 1 + faces.len()));
     for i in 0..n {
         g.push_str(&format!("[c{i}src]"));
     }
-    g.push_str("[gamesrc];");
+    for k in 0..faces.len() {
+        g.push_str(&format!("[face{k}src]"));
+    }
+    g.push_str("[gamesrc0];");
+    g.push_str(&format!("[gamesrc0]{}null[gamesrc];", lift(moves)));
     for (i, [cx, cy, cw, ch]) in st.webcams.iter().enumerate() {
         // the last one takes what the even widths left over
         let tw = if i + 1 == n {
@@ -618,9 +766,36 @@ fn stream_graph(
         src = format!("gm{i}");
     }
     g.push_str(&format!(
-        "[{src}]scale=-2:{game}:force_original_aspect_ratio=increase,crop={w}:{game}[game];\
-         [cam][game]vstack=inputs=2"
+        "[{src}]scale=-2:{game}:force_original_aspect_ratio=increase,crop={w}:{game}{push}[game];\
+         [cam][game]vstack=inputs=2",
+        push = push(moves, w, game),
     ));
+    if !faces.is_empty() {
+        g.push_str("[stacked];");
+        let mut last = "stacked".to_owned();
+        let [cx, cy, cw, ch] = st.webcams[0];
+        for (k, b) in faces.iter().enumerate() {
+            let share = if b.kind == "cam" {
+                0.5
+            } else {
+                b.size.clamp(0.35, 0.95)
+            };
+            let fh = ((share * f64::from(h)) as u32) / 2 * 2;
+            g.push_str(&format!(
+                "[face{k}src]crop=iw*{cw:.4}:ih*{ch:.4}:iw*{cx:.4}:ih*{cy:.4},scale={w}:{fh}:force_original_aspect_ratio=increase,crop={w}:{fh},\
+                 drawbox=x=0:y=0:w=iw:h=ih:color=white:t=6,format=yuva420p,\
+                 fade=t=in:st={a:.2}:d=0.2:alpha=1,fade=t=out:st={o:.2}:d=0.25:alpha=1[face{k}];\
+                 [{last}][face{k}]overlay=0:{fy}:enable='between(t,{a:.2},{e:.2})'[lf{k}];",
+                a = b.from,
+                o = (b.to - 0.25).max(b.from),
+                e = b.to,
+                fy = (h - fh) / 2,
+            ));
+            last = format!("lf{k}");
+        }
+        g.push_str(&format!("[{last}]null"));
+    }
+    g.push_str(&shake(moves, w, h));
     let fonts_dir = escape_path(font.parent().unwrap_or(Path::new(".")));
     let font = escape_path(font);
     let lines = hook_files.len() as u32;
@@ -642,7 +817,8 @@ fn stream_graph(
         ));
     }
     let Some(texts) = texts.filter(|_| st.channel.is_some()) else {
-        g.push_str(",fps=30,format=yuv420p[v];[ac]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB[aout]");
+        g.push_str(",fps=30,format=yuv420p[v];");
+        mix(g, moves, 0.0);
         return;
     };
     // the channel slides in under the webcam, stays, and fades out: no face, no picture
@@ -660,9 +836,8 @@ fn stream_graph(
          drawtext=fontfile='{font}':textfile='{follow}':fontsize=70:fontcolor=white:x=(w-text_w)/2:y=h/2-110:enable='gte(t,{length:.2})',\
          drawtext=fontfile='{font}':textfile='{address}':fontsize=60:fontcolor=white:box=1:boxcolor=0x9146FF:boxborderw=20:x=(w-text_w)/2:y=h/2+10:enable='gte(t,{length:.2})'"
     ));
-    g.push_str(&format!(
-        ",fps=30,format=yuv420p[v];[ac]apad=pad_dur={END_CARD},loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB[aout]"
-    ));
+    g.push_str(",fps=30,format=yuv420p[v];");
+    mix(g, moves, END_CARD);
 }
 
 #[cfg(test)]
@@ -738,7 +913,8 @@ mod tests {
         assert_eq!(lines[1], (vec!["tu".into(), "vois".into()], Some(0)));
         assert_eq!(lines[2], (vec!["quoi".into()], Some(1)));
         assert!(
-            captions(&words, &seg, &layout)[2].ends_with(",,{\\c&HFFF06C&}quoi"),
+            captions(&words, &seg, &layout)[2]
+                .ends_with(",,{\\fscx82\\fscy82\\t(0,90,\\fscx100\\fscy100)}{\\c&HFFF06C&}quoi"),
             "the other voice's line all in cyan, the word being said too"
         );
     }
@@ -754,6 +930,7 @@ mod tests {
             Path::new("/f/font.ttf"),
             &layout,
             None,
+            &Moves::default(),
         );
         assert!(g.contains("scale=1512:850:force_original_aspect_ratio=increase,crop=1080:850"));
         let flat = Layout {
@@ -812,11 +989,65 @@ mod tests {
         let ev = captions(&words, &segs, &Layout::default());
         assert_eq!(ev.len(), 3);
         assert!(
-            ev[0].starts_with("Dialogue: 0,0:00:00.10,0:00:00.45,Cap,,0,0,0,,{\\c&H0AD6FF&}SALUT")
+            ev[0].starts_with(
+                "Dialogue: 0,0:00:00.10,0:00:00.45,Cap,,0,0,0,,{\\fscx82\\fscy82\\t(0,90,\\fscx100\\fscy100)}{\\c&H0AD6FF&}SALUT"
+            ),
+            "each line pops in"
         );
         assert!(ev[1].ends_with("SALUT {\\c&H0AD6FF&}TOUS."));
         // the second part starts after the first one's 1.1 s
         assert!(ev[2].starts_with("Dialogue: 0,0:00:01.20,"));
+    }
+
+    #[test]
+    fn the_montage_moves_the_game_and_mixes_its_sounds_under_the_voice() {
+        let montage = crate::edit::Montage {
+            punch_ins: vec![(3.0, 6.0)],
+            sounds: vec![crate::edit::Placed {
+                file: "/k/whoosh.wav".into(),
+                start: 2.9,
+                gain: -6.0,
+            }],
+            lift: true,
+        };
+        let beats = [crate::template::Beat {
+            kind: "zoom".into(),
+            from: 8.0,
+            to: 10.0,
+            size: 0.75,
+        }];
+        let moves = Moves {
+            beats: &beats,
+            montage: &montage,
+        };
+        assert_eq!(
+            closeness(&moves).as_deref(),
+            Some("(1+0.150*between(t,3.00,6.00)+between(t,8.00,10.00)*0.22*min(1,(t-8.00)/0.6))")
+        );
+        let segs = [Segment {
+            start: 0.0,
+            end: 12.0,
+        }];
+        let g = filtergraph(
+            &segs,
+            &["/tmp/h0.txt"],
+            None,
+            Path::new("/tmp/f.ttf"),
+            &Layout::default(),
+            None,
+            &moves,
+        );
+        assert!(
+            g.contains("[vc]eq=gamma=1.45"),
+            "a dark game brightened: {g}"
+        );
+        assert!(g.contains(":eval=frame,crop=1080:850:x='("), "{g}");
+        assert!(
+            g.contains("amovie='/k/whoosh.wav',aresample=48000,aformat=channel_layouts=stereo,volume=-6.0dB,adelay=2900:all=1[sx0]"),
+            "{g}"
+        );
+        assert!(g.contains("[main][sx0]amix=inputs=2:duration=first:normalize=0"));
+        assert!(g.ends_with("[aout]"));
     }
 
     #[test]
@@ -838,6 +1069,7 @@ mod tests {
             Path::new("/tmp/f.ttf"),
             &Layout::default(),
             None,
+            &Moves::default(),
         );
         assert!(g.contains("[0:v]") && g.contains("[1:a]") && g.contains("concat=n=2"));
         assert_eq!(g.matches("drawtext").count(), 2);
@@ -879,6 +1111,7 @@ mod tests {
             Path::new("/tmp/f.ttf"),
             &layout,
             Some(&texts),
+            &Moves::default(),
         );
         assert!(
             g.contains("crop=iw*0.3000:ih*0.3000:iw*0.7000:ih*0.0000"),
@@ -919,8 +1152,9 @@ mod tests {
             Path::new("/tmp/f.ttf"),
             &layout,
             None,
+            &Moves::default(),
         );
-        assert!(g.contains("split=3[c0src][c1src][gamesrc]"), "{g}");
+        assert!(g.contains("split=3[c0src][c1src][gamesrc0]"), "{g}");
         assert!(g.contains("crop=540:"), "each camera half the width: {g}");
         assert!(g.contains("[c0][c1]hstack=inputs=2[cam]"), "{g}");
         assert!(!g.contains("tpad"), "no end card without a channel");

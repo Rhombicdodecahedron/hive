@@ -92,6 +92,9 @@ impl Notes {
 const REDO_LOOPED: f64 = 0.15;
 /// The last part runs this much past its end: the clip ends on the reaction, not on a syllable.
 const TAIL: f64 = 1.2;
+/// Under this, the brighter part of a game's frame (its 90th percentile, 0 to 255) is too dark
+/// to see on a phone in daylight: the game is brightened.
+const DIM: f64 = 95.0;
 /// Seen from this much before a moment to this much after it, for its setup and its reaction.
 const BEFORE: f64 = 20.0;
 const AFTER: f64 = 15.0;
@@ -140,6 +143,10 @@ pub struct Studio {
     layout: Layout,
     /// Names spelt as the account wants them in the captions.
     vocabulary: Vec<String>,
+    /// The edit around the cut (pauses, punch ins, faces, sounds); off: the plain cut.
+    montage: bool,
+    /// The sounds the edit uses; none: an edit without sounds.
+    sounds: Option<crate::edit::Kit>,
 }
 
 impl Studio {
@@ -156,7 +163,21 @@ impl Studio {
             clip_transcriber: None,
             layout: Layout::default(),
             vocabulary: Vec::new(),
+            montage: true,
+            sounds: None,
         }
+    }
+
+    /// The edit around the cut, on (the default) or off.
+    pub fn with_montage(mut self, on: bool) -> Self {
+        self.montage = on;
+        self
+    }
+
+    /// The sounds the edit puts under its moves.
+    pub fn with_sounds(mut self, kit: Option<crate::edit::Kit>) -> Self {
+        self.sounds = kit;
+        self
     }
 
     /// A stream's clips: the webcam on top, the channel's name and a card to follow it.
@@ -1084,6 +1105,157 @@ impl Studio {
     /// end: in a compilation, that is the next streamer's moment, which the tail or a loose cut
     /// ran into. Inside the game the camera stays the same, so a cut in the game counts for
     /// nothing here.
+    /// Each part without its dead air: the pieces of each, in order.
+    fn without_pauses(
+        &self,
+        video: &Path,
+        segments: &[Segment],
+        words: &[Word],
+        m: &Moment,
+    ) -> Vec<Vec<Segment>> {
+        let mut keep: Vec<f64> = m.effects.iter().map(|e| e.at).collect();
+        keep.extend(m.punch.as_ref().map(|p| p.at));
+        keep.extend(m.tease);
+        // quiet: the game no louder than its usual there, so nothing is heard happening
+        let levels = crate::loud::load(video).unwrap_or_default();
+        let span = m.span();
+        let near: Vec<f64> = levels
+            .iter()
+            .filter(|l| l.0 >= span.start - 60.0 && l.0 <= span.end + 60.0)
+            .map(|l| l.1)
+            .filter(|&v| v > -60.0)
+            .collect();
+        let usual = if near.len() >= 10 {
+            let mut sorted = near.clone();
+            sorted.sort_by(f64::total_cmp);
+            Some(sorted[sorted.len() / 2])
+        } else {
+            None
+        };
+        let quiet = |a: f64, b: f64| match usual {
+            Some(u) => levels
+                .iter()
+                .filter(|l| l.0 >= a.floor() && l.0 <= b.ceil())
+                .all(|l| l.1 <= u + 3.0),
+            // no loudness kept: only long silences go
+            None => b - a >= 1.2,
+        };
+        segments
+            .iter()
+            .map(|s| words::without_pauses(s, words, &keep, quiet))
+            .collect()
+    }
+
+    /// The edit around the cut: punch ins between cuts, the face big where it reacts, the
+    /// game brightened if dark, and the sounds. `beats` gains the reactions seen.
+    #[allow(clippy::too_many_arguments)]
+    fn montage(
+        &self,
+        video: &Path,
+        layout: &Layout,
+        played: &[Segment],
+        pieces: &[Vec<Segment>],
+        teased: bool,
+        beats: &mut Vec<crate::template::Beat>,
+        m: &Moment,
+    ) -> crate::edit::Montage {
+        use crate::edit::Cue;
+        let length: f64 = played.iter().map(Segment::len).sum();
+        // where the parts meet, in clip time: the story's cuts, and the pauses' cuts
+        let mut story_cuts = Vec::new();
+        let mut cuts = Vec::new();
+        let mut at = 0.0;
+        if teased {
+            at += played[0].len();
+            story_cuts.push(at);
+        }
+        for (i, part) in pieces.iter().enumerate() {
+            for (j, p) in part.iter().enumerate() {
+                if at > 0.0 {
+                    if j == 0 && i > 0 {
+                        story_cuts.push(at);
+                    }
+                    cuts.push(at);
+                }
+                at += p.len();
+            }
+        }
+        // the webcam's reactions: where the face moves most, shown big
+        if let Some(st) = &layout.stream
+            && let Some(&cam) = st.webcams.first()
+        {
+            let mut motion = Vec::new();
+            let mut at = 0.0;
+            for s in played {
+                if let Ok(found) = self.media.motion(video, s.start, s.end, cam) {
+                    motion.extend(found.into_iter().map(|(t, v)| (at + t, v)));
+                }
+                at += s.len();
+            }
+            let seen = crate::edit::reactions(&motion, beats);
+            beats.extend(seen);
+        }
+        let busy: Vec<(f64, f64)> = beats
+            .iter()
+            .filter(|b| matches!(b.kind.as_str(), "zoom" | "face" | "cam"))
+            .map(|b| (b.from, b.to))
+            .collect();
+        let punch_ins = crate::edit::punch_ins(&cuts, length, &busy);
+        // too dark to see on a phone: the brighter part of the frame stays dim
+        let lights: Vec<f64> = played
+            .iter()
+            .map(|s| (s.start + s.end) / 2.0)
+            .take(4)
+            .filter_map(|t| self.media.light(video, t).ok())
+            .collect();
+        let lift = !lights.is_empty() && lights.iter().sum::<f64>() / (lights.len() as f64) < DIM;
+        let sounds = match &self.sounds {
+            Some(kit) => {
+                let mut cues: Vec<(f64, Cue)> = vec![(0.05, Cue::Open)];
+                cues.extend(story_cuts.iter().map(|&c| (c, Cue::Cut)));
+                for b in beats.iter() {
+                    let cue = match b.kind.as_str() {
+                        "zoom" => Cue::Peak,
+                        "face" | "cam" => Cue::Face,
+                        "scare" => Cue::Scare,
+                        "payoff" => Cue::Payoff,
+                        _ => continue,
+                    };
+                    cues.push((b.from, cue));
+                }
+                if let Some(p) = m.punch.as_ref() {
+                    // the punch line's time in the clip, as the render places it
+                    let mut at = 0.0;
+                    for (k, s) in played.iter().enumerate() {
+                        if (k > 0 || !teased) && p.at >= s.start && p.at < s.end {
+                            cues.push((at + p.at - s.start, Cue::Punch));
+                            break;
+                        }
+                        at += s.len();
+                    }
+                }
+                let end_card = layout.stream.as_ref().is_some_and(|s| s.channel.is_some());
+                if end_card {
+                    cues.push((length, Cue::End));
+                }
+                let until = length
+                    + if end_card {
+                        crate::render::END_CARD
+                    } else {
+                        0.0
+                    };
+                let seed = m.hook.bytes().map(usize::from).sum::<usize>();
+                crate::edit::place(kit, &cues, until, seed)
+            }
+            None => Vec::new(),
+        };
+        crate::edit::Montage {
+            punch_ins,
+            sounds,
+            lift,
+        }
+    }
+
     fn keep_to_one_scene(
         &self,
         video: &Path,
@@ -1395,9 +1567,17 @@ impl Studio {
         }
         let layout = self.clip_layout(video, &segments)?;
         let segments = self.keep_to_one_scene(video, &layout, segments);
-        let mut beats = crate::template::beats(&m.effects, &segments);
+        // the dead air between lines cut, never at a peak or under the game's noise; where the
+        // story's own parts meet is a cut the edit marks (a sound), not where a pause went
+        let pieces = if self.montage && layout.template.is_none() {
+            self.without_pauses(video, &segments, &words, m)
+        } else {
+            segments.iter().map(|s| vec![*s]).collect()
+        };
+        let story: Vec<Segment> = pieces.iter().flatten().copied().collect();
+        let mut beats = crate::template::beats(&m.effects, &story);
         // the peak first, then the story from its setup: the effects move on with the story
-        let mut played = segments.clone();
+        let mut played = story.clone();
         let tease = m.tease.and_then(|t| teaser(t, &segments));
         if let Some(t) = &tease {
             for b in &mut beats {
@@ -1406,6 +1586,19 @@ impl Studio {
             }
             played.insert(0, *t);
         }
+        let montage = if self.montage && layout.template.is_none() {
+            self.montage(
+                video,
+                &layout,
+                &played,
+                &pieces,
+                tease.is_some(),
+                &mut beats,
+                m,
+            )
+        } else {
+            crate::edit::Montage::default()
+        };
         // the punch line in clip time: in the first part that says it, past the opening peak
         let kept = crate::moment::keep_punch(m.punch.clone(), &segments);
         let punch = kept.as_ref().and_then(|p| {
@@ -1426,6 +1619,7 @@ impl Studio {
             &m.hook,
             &layout,
             &beats,
+            &montage,
             punch.as_ref(),
             &m.keywords,
             out,

@@ -231,6 +231,51 @@ impl Media {
         Ok(crate::loud::parse(&String::from_utf8_lossy(&out.stdout)))
     }
 
+    /// How much the picture inside `area` (fractions of the frame) changes from one frame to
+    /// the next between `start` and `end`, 6 times a second: (seconds from `start`, mean
+    /// difference 0 to 255). A face that jumps, laughs or screams changes a lot.
+    pub fn motion(
+        &self,
+        video: &Path,
+        start: f64,
+        end: f64,
+        area: [f64; 4],
+    ) -> Result<Vec<(f64, f64)>> {
+        let [x, y, w, h] = area;
+        let out = self.run(
+            "ffmpeg",
+            Command::new(&self.ffmpeg)
+                .args(["-hide_banner", "-ss", &format!("{start:.2}"), "-t"])
+                .arg(format!("{:.2}", (end - start).max(0.1)))
+                .arg("-i")
+                .arg(video)
+                .args([
+                    "-an",
+                    "-vf",
+                    &format!(
+                        "fps=6,crop=iw*{w:.4}:ih*{h:.4}:iw*{x:.4}:ih*{y:.4},scale=96:-2,format=gray,\
+                         tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-"
+                    ),
+                    "-f",
+                    "null",
+                    "-",
+                ]),
+        )?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut at = None;
+        let mut found = Vec::new();
+        for line in text.lines() {
+            if let Some(t) = line.split("pts_time:").nth(1) {
+                at = t.trim().parse::<f64>().ok();
+            } else if let (Some(t), Some(v)) = (at, line.split("YAVG=").nth(1)) {
+                if let Ok(v) = v.trim().parse::<f64>() {
+                    found.push((t, v));
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// How bright the brighter part of the frame at `t` is: its 90th percentile (0 to 255).
     pub fn light(&self, video: &Path, t: f64) -> Result<f64> {
         let out = self.run(
@@ -425,6 +470,7 @@ impl Media {
         hook: &str,
         layout: &Layout,
         beats: &[crate::template::Beat],
+        montage: &crate::edit::Montage,
         punch: Option<&render::PunchShown>,
         keywords: &[String],
         out: &Path,
@@ -557,7 +603,15 @@ impl Media {
                 );
                 g
             }
-            None => render::filtergraph(segments, &hook_files, subs, &font, layout, texts.as_ref()),
+            None => render::filtergraph(
+                segments,
+                &hook_files,
+                subs,
+                &font,
+                layout,
+                texts.as_ref(),
+                &render::Moves { beats, montage },
+            ),
         };
         let mut cmd = Command::new(&self.ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);

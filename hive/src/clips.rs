@@ -58,6 +58,10 @@ pub enum ClipsAction {
         /// Don't write the clip's punch line big when it is said (studio.punchline = false).
         #[arg(long)]
         no_punchline: bool,
+        /// The plain cut: no pauses cut, no punch ins, no face big, no sounds
+        /// (studio.montage = false).
+        #[arg(long)]
+        no_montage: bool,
         /// Also make up to this many stories told over two clips ("…-part1", "…-part2"): part 1
         /// stops right before the outcome, part 2 shows it (studio.teasers).
         #[arg(long)]
@@ -137,7 +141,14 @@ fn open(home: &Home) -> Result<(Studio, Options)> {
     }
     let studio = Studio::new(home.studio_dir(), settings.llm()?, settings.transcriber()?)
         .with_clip_transcriber(settings.clip_transcriber()?)
-        .with_vocabulary(settings.vocabulary.clone());
+        .with_vocabulary(settings.vocabulary.clone())
+        .with_montage(settings.montage.unwrap_or(true))
+        .with_sounds(hive_studio::edit::Kit::load(
+            &settings
+                .sounds
+                .clone()
+                .unwrap_or_else(|| home.data_dir.join("sounds")),
+        ));
     Ok((studio, settings.options()))
 }
 
@@ -284,6 +295,7 @@ pub fn run(action: ClipsAction) -> Result<()> {
             no_review,
             keep_dark,
             no_punchline,
+            no_montage,
             teasers,
             vocabulary,
             stream,
@@ -325,6 +337,11 @@ pub fn run(action: ClipsAction) -> Result<()> {
                 None => studio,
             };
             let studio = studio.with_stream(look).with_template(template);
+            let studio = if no_montage {
+                studio.with_montage(false)
+            } else {
+                studio
+            };
             let out = out.unwrap_or_else(|| default_out(&video));
             if let Some(c) = count {
                 opts.count = c;

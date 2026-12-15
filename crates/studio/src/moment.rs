@@ -119,7 +119,14 @@ pub fn keep_effects(effects: Vec<Effect>, segments: &[Segment]) -> Vec<Effect> {
     let mut out: Vec<Effect> = Vec::new();
     for e in effects {
         let kind = e.kind.trim().to_lowercase();
-        if !matches!(kind.as_str(), "zoom" | "cam" | "scare" | "face") || !inside(e.at) {
+        if !matches!(kind.as_str(), "zoom" | "cam" | "scare" | "face" | "payoff") || !inside(e.at) {
+            continue;
+        }
+        // where the story lands: the edit's sound on it, once
+        if kind == "payoff" {
+            if !out.iter().any(|x| x.kind == "payoff") {
+                out.push(Effect { kind, ..e });
+            }
             continue;
         }
         if matches!(kind.as_str(), "cam" | "face")
@@ -133,7 +140,7 @@ pub fn keep_effects(effects: Vec<Effect>, segments: &[Segment]) -> Vec<Effect> {
             size: e.size.map(|s| s.clamp(0.35, 0.95)),
             ..e
         });
-        if out.len() == 4 {
+        if out.iter().filter(|x| x.kind != "payoff").count() == 4 {
             break;
         }
     }
@@ -273,7 +280,19 @@ pub fn parse_story(answer: &str) -> Option<Story> {
         effects: v
             .get("effects")
             .and_then(Value::as_array)
-            .map(|l| effects(l)),
+            .map(|l| effects(l))
+            .map(|mut l| {
+                // the payoff the beats name: where the edit's sound lands
+                if let Some(at) = v.get("beats").and_then(|b| b.get("payoff")).and_then(time) {
+                    l.push(Effect {
+                        kind: "payoff".into(),
+                        at,
+                        until: None,
+                        size: None,
+                    });
+                }
+                l
+            }),
         tease: v
             .get("open_on_peak")
             .and_then(Value::as_bool)

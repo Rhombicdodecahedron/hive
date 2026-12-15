@@ -234,6 +234,22 @@ The words that carry a clip (a name, a number, the key word) are in red in its c
 hesitations ("euh", "hum") are left out of them. `vocabulary = ["skeesox", "Schedule I"]`
 spells names the transcriber can't know as you want them, whatever it heard.
 
+Each clip is edited, not only cut, the way clippers and OpusClip do it: the dead air between
+lines goes (never at a peak, nor while the game is loud), the frame punches in and out on the
+cuts so a shot never sits still for long, it pushes in on the game's peak, the streamer's face
+comes in big on a reaction (named by the LLM, or seen moving on the webcam), a jump scare
+shakes, a game too dark for a phone is brightened, and each line of captions pops in. A sound
+goes under each of these (a whoosh on a cut, a pop on the punch line, a hit on the peak, a
+bass on the payoff) when a sound kit is in `<data>/sounds` (or `sounds = "<folder>"`): a
+folder with a `sounds.json` in the format of the [SFX Kit](https://github.com/wyzowl/sfx-kit)
+(CC0), which works as it is:
+
+```sh
+git clone --depth 1 https://github.com/wyzowl/sfx-kit ~/.local/share/hive/sounds
+```
+
+`montage = false` (or `--no-montage`) makes the plain cut.
+
 On a stream, the chat's reactions reach the LLM as people writing (one spammer isn't the
 chat), how far above the usual of that hour, and what kind of reaction it was (laughing,
 shock, hype, asking for a clip), read from French and English words and emotes.

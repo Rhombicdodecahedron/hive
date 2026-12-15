@@ -3,6 +3,16 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.19.0 (2026-12-15)
+
+- Clips are edited, not only cut: pauses between lines cut (not at a peak, not while the game
+  is loud), the frame punching in and out on the cuts and every few seconds, a push in on the
+  game's peak, the streamer's face big on a reaction (the LLM's, or where the webcam moves
+  most), a shake on a jump scare, dark games brightened, captions popping in line by line.
+- Sounds under the edit (whoosh on cuts, pop on the punch line, hit on the peak, bass on the
+  payoff, a shimmer on the end card) from a sound kit in `<data>/sounds`: the SFX Kit (CC0)
+  works as it is. `studio.montage = false` or `--no-montage` for the plain cut.
+
 ## 0.18.1 (2026-12-15)
 
 - Two moments the second look recut onto the same scene make one clip, not two.

@@ -227,6 +227,54 @@ pub fn tighten(segments: &[Segment], words: &[Word], lead: f64) -> Vec<Segment> 
         .collect()
 }
 
+/// A pause between two lines worth cutting: nobody speaks for this long.
+pub const PAUSE: f64 = 0.8;
+/// Kept on each side of a cut pause, so the lines don't run into each other.
+const BREATH: f64 = 0.18;
+/// Cuts in one part at most: past that it stutters.
+const MOST_PAUSES: usize = 6;
+
+/// The part without its dead air, as clippers and OpusClip cut it: where nobody speaks for
+/// `PAUSE` seconds and `quiet(from, to)` says the game is calm too, the silence goes, a breath
+/// kept on each side. Never within a second of a `keep` time (a peak, the punch line, the
+/// payoff): there the silence is the moment. The longest pauses go first; no piece under 0.6 s.
+pub fn without_pauses(
+    seg: &Segment,
+    words: &[Word],
+    keep: &[f64],
+    quiet: impl Fn(f64, f64) -> bool,
+) -> Vec<Segment> {
+    let said: Vec<&Word> = words
+        .iter()
+        .filter(|w| w.s >= seg.start && w.e <= seg.end)
+        .collect();
+    let mut gaps: Vec<(f64, f64)> = said
+        .windows(2)
+        .filter(|p| p[1].s - p[0].e >= PAUSE)
+        .map(|p| (p[0].e + BREATH, p[1].s - BREATH))
+        .filter(|&(a, b)| b - a >= 0.4)
+        .filter(|&(a, b)| !keep.iter().any(|&k| k > a - 1.0 && k < b + 1.0))
+        .filter(|&(a, b)| quiet(a, b))
+        .collect();
+    gaps.sort_by(|x, y| (y.1 - y.0).total_cmp(&(x.1 - x.0)));
+    gaps.truncate(MOST_PAUSES);
+    gaps.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut pieces: Vec<Segment> = Vec::new();
+    let mut start = seg.start;
+    for (a, b) in gaps {
+        if a - start < 0.6 || seg.end - b < 0.6 {
+            continue;
+        }
+        pieces.push(Segment { start, end: a });
+        start = b;
+    }
+    pieces.push(Segment {
+        start,
+        end: seg.end,
+    });
+    pieces
+}
+
 /// Never cut in the middle of a word: a part that ends while one is said ends just after it.
 /// The last part runs `tail` seconds more, so the reaction plays out and the clip ends on
 /// it rather than on its last syllable. Within the video (`duration`).
@@ -405,6 +453,33 @@ mod tests {
             e,
             speaker: None,
         }
+    }
+
+    #[test]
+    fn dead_air_goes_but_not_at_a_peak_nor_under_noise() {
+        let seg = Segment {
+            start: 0.0,
+            end: 20.0,
+        };
+        let words = [
+            w("on", 0.2, 1.0),
+            w("y", 1.1, 2.0),
+            w("va", 4.0, 5.0),
+            w("allez", 8.0, 9.0),
+            w("go", 9.1, 19.0),
+        ];
+        let out = without_pauses(&seg, &words, &[], |_, _| true);
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert!((out[0].end - 2.18).abs() < 1e-9 && (out[1].start - 3.82).abs() < 1e-9);
+        assert!((out[2].start - 7.82).abs() < 1e-9 && out[2].end == 20.0);
+        let kept = without_pauses(&seg, &words, &[6.0], |_, _| true);
+        assert_eq!(kept.len(), 2, "the peak's silence stays: {kept:?}");
+        let loud = without_pauses(&seg, &words, &[], |a, _| a > 4.0);
+        assert_eq!(
+            loud.len(),
+            2,
+            "the game is loud in the first pause: {loud:?}"
+        );
     }
 
     #[test]

@@ -68,6 +68,11 @@ pub struct Settings {
     /// Names the captions spell this way (a streamer's, a game's), whatever was heard.
     #[serde(default)]
     pub vocabulary: Vec<String>,
+    /// The edit around the cut: pauses cut, punch ins, the face big on a reaction, sounds
+    /// (true unless set to false).
+    pub montage: Option<bool>,
+    /// The sounds' folder, with its sounds.json (default <data>/sounds).
+    pub sounds: Option<PathBuf>,
     /// Keys of the table that are none of the above, a typo most often: said, then ignored.
     #[serde(flatten, skip_serializing)]
     pub unknown: std::collections::BTreeMap<String, serde_json::Value>,
