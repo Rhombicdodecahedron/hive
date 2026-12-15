@@ -174,9 +174,25 @@ pub const PUNCH_IN: f64 = 1.15;
 const HOLD: f64 = 4.5;
 
 /// Where the frame is pushed in, as (from, to) in clip seconds: every other stretch between
-/// two cuts, a long stretch split so the frame changes every few seconds, wide first (the
-/// hook reads on the whole picture), and never over a stretch `busy` with a beat of its own.
-pub fn punch_ins(cuts: &[f64], length: f64, busy: &[(f64, f64)]) -> Vec<(f64, f64)> {
+/// two cuts, a long stretch split so the frame changes every few seconds (at a `breaks`
+/// between two words), wide first (the hook reads on the whole picture), and never over a
+/// stretch `busy` with a beat of its own.
+pub fn punch_ins(
+    cuts: &[f64],
+    length: f64,
+    busy: &[(f64, f64)],
+    breaks: &[f64],
+) -> Vec<(f64, f64)> {
+    // a change of framing falls between two words, never in one: the break nearest the even
+    // split, within a second and a half
+    let snap = |t: f64| {
+        breaks
+            .iter()
+            .copied()
+            .filter(|b| (b - t).abs() <= 1.5)
+            .min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()))
+            .unwrap_or(t)
+    };
     let mut points: Vec<f64> = vec![0.0];
     points.extend(
         cuts.iter()
@@ -191,8 +207,13 @@ pub fn punch_ins(cuts: &[f64], length: f64, busy: &[(f64, f64)]) -> Vec<(f64, f6
         let (a, b) = (w[0], w[1]);
         let n = ((b - a) / HOLD).floor().max(1.0) as usize;
         let step = (b - a) / n as f64;
-        for k in 0..n {
-            stretches.push((a + step * k as f64, a + step * (k + 1) as f64));
+        let mut from = a;
+        for k in 1..=n {
+            let to = if k == n { b } else { snap(a + step * k as f64) };
+            if to > from + 0.5 {
+                stretches.push((from, to));
+                from = to;
+            }
         }
     }
     stretches
@@ -270,12 +291,14 @@ mod tests {
 
     #[test]
     fn the_frame_changes_every_few_seconds_wide_first() {
-        let p = punch_ins(&[6.0], 16.0, &[]);
+        let p = punch_ins(&[6.0], 16.0, &[], &[]);
         // 0-6 is one stretch (wide), 6-16 is split in two: 6-11 closer
         assert_eq!(p, vec![(6.0, 11.0)]);
-        let p = punch_ins(&[3.0, 6.0, 9.0], 12.0, &[]);
+        let p = punch_ins(&[6.0], 16.0, &[], &[3.0, 10.2, 14.0]);
+        assert_eq!(p, vec![(6.0, 10.2)], "between two words");
+        let p = punch_ins(&[3.0, 6.0, 9.0], 12.0, &[], &[]);
         assert_eq!(p, vec![(3.0, 6.0), (9.0, 12.0)]);
-        let p = punch_ins(&[3.0, 6.0, 9.0], 12.0, &[(4.0, 5.0)]);
+        let p = punch_ins(&[3.0, 6.0, 9.0], 12.0, &[(4.0, 5.0)], &[]);
         assert_eq!(p, vec![(9.0, 12.0)], "a beat moves the frame there already");
     }
 

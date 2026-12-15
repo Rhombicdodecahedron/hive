@@ -12,6 +12,9 @@ which release and commit is running.
 - Sounds under the edit (whoosh on cuts, pop on the punch line, hit on the peak, bass on the
   payoff, a shimmer on the end card) from a sound kit in `<data>/sounds`: the SFX Kit (CC0)
   works as it is. `studio.montage = false` or `--no-montage` for the plain cut.
+- Punch ins change the framing between two words, never in one. The second look cuts a clip
+  over 40 s toward a turn around its 15th and 30th seconds, and keeps its first line from
+  repeating the hook.
 - `hive clips remake <moments.json> --video <long video>` makes a run's clips again with
   today's edit, without asking the LLM again.
 

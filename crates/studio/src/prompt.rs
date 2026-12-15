@@ -46,7 +46,8 @@ first second decides if people stay.
 payoff and the whole reaction to it, until it settles.
 - The hook is the line written on top of the clip: short (under 60 characters), in the \
 video's language, in the words of the audience: \"When you…\", \"X players when…\", \
-\"What happens when…\". No clickbait the clip doesn't deliver, no emoji.";
+\"What happens when…\". No clickbait the clip doesn't deliver, no emoji. Specific beats \
+clever: \"He hides in a bin to lose the police\" beats \"You won't believe this\".";
 
 /// How the post's description and its hashtags are written. Said after the rules, even an
 /// account's own: TikTok's search reads the description, the words on screen and the words
@@ -120,7 +121,10 @@ dies down, the last line about it lands; never in the middle of a sentence, a la
 action, and never on a goodbye or talk about something else: ending on the reaction lets \
 the clip loop back to its start without a seam. Give it the time it needs: a story cut \
 short loses the viewer more than a few seconds more. Up to 4 parts, in order, to cut what \
-drags between the beats, in the length asked.
+drags between the beats, in the length asked. A clip over 40 seconds needs something new \
+around its 15th and 30th seconds (a turn, a new problem, a line that raises the stakes), or \
+people leave in the middle: cut toward one. The first line said must not repeat the hook's \
+words a second after they are read.
 
 Open on the peak (open_on_peak true) when the payoff is an instant you see or hear at once, \
 with no setup needed to feel it: a jump scare, a scream, a crash, a fall, a fail. The clip \

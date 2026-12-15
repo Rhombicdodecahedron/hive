@@ -1159,6 +1159,7 @@ impl Studio {
         teased: bool,
         beats: &mut Vec<crate::template::Beat>,
         m: &Moment,
+        words: &[Word],
     ) -> crate::edit::Montage {
         use crate::edit::Cue;
         let length: f64 = played.iter().map(Segment::len).sum();
@@ -1201,7 +1202,21 @@ impl Studio {
             .filter(|b| matches!(b.kind.as_str(), "zoom" | "face" | "cam"))
             .map(|b| (b.from, b.to))
             .collect();
-        let punch_ins = crate::edit::punch_ins(&cuts, length, &busy);
+        // the gaps between two words, in clip time: where the framing may change
+        let mut breaks = Vec::new();
+        let mut at = 0.0;
+        for s in played {
+            let said: Vec<&Word> = words
+                .iter()
+                .filter(|w| w.s >= s.start && w.e <= s.end)
+                .collect();
+            breaks.extend(
+                said.windows(2)
+                    .map(|p| at + (p[0].e + p[1].s) / 2.0 - s.start),
+            );
+            at += s.len();
+        }
+        let punch_ins = crate::edit::punch_ins(&cuts, length, &busy, &breaks);
         // too dark to see on a phone: the brighter part of the frame stays dim
         let lights: Vec<f64> = played
             .iter()
@@ -1596,6 +1611,7 @@ impl Studio {
                 tease.is_some(),
                 &mut beats,
                 m,
+                &words,
             )
         } else {
             crate::edit::Montage::default()
