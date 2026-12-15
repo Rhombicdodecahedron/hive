@@ -1116,7 +1116,8 @@ impl Studio {
         let mut keep: Vec<f64> = m.effects.iter().map(|e| e.at).collect();
         keep.extend(m.punch.as_ref().map(|p| p.at));
         keep.extend(m.tease);
-        // quiet: the game no louder than its usual there, so nothing is heard happening
+        // quiet: the game no louder than its usual there, so nothing is heard happening. Only
+        // the seconds wholly inside the pause count: those around it hold the lines' voice
         let levels = crate::loud::load(video).unwrap_or_default();
         let span = m.span();
         let near: Vec<f64> = levels
@@ -1135,7 +1136,7 @@ impl Studio {
         let quiet = |a: f64, b: f64| match usual {
             Some(u) => levels
                 .iter()
-                .filter(|l| l.0 >= a.floor() && l.0 <= b.ceil())
+                .filter(|l| l.0 >= a && l.0 + 1.0 <= b)
                 .all(|l| l.1 <= u + 3.0),
             // no loudness kept: only long silences go
             None => b - a >= 1.2,

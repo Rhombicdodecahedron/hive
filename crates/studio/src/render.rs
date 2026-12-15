@@ -683,19 +683,23 @@ fn mix(g: &mut String, moves: &Moves, pad: f64) {
         ));
         return;
     }
+    // the voice brought to its level first, the sounds at theirs over it (a kit's levels are
+    // set against a voice at about -16 LUFS: 2 dB more here), and a limiter so a hit never
+    // clips; a loudness pass after the mix would push the voice down under the hits' peaks
     let mut ins = String::new();
     for (i, s) in sounds.iter().enumerate() {
         let ms = (s.start * 1000.0).round() as u64;
         g.push_str(&format!(
             "amovie='{}',aresample=48000,aformat=channel_layouts=stereo,volume={:.1}dB,adelay={ms}:all=1[sx{i}];",
             escape_path(&s.file),
-            s.gain
+            s.gain + 2.0
         ));
         ins.push_str(&format!("[sx{i}]"));
     }
     g.push_str(&format!(
-        "[ac]{pad}aresample=48000,aformat=channel_layouts=stereo[main];[main]{ins}amix=inputs={}:duration=first:normalize=0,\
-         loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB[aout]",
+        "[ac]{pad}loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,aformat=channel_layouts=stereo[main];\
+         [main]{ins}amix=inputs={}:duration=first:normalize=0,alimiter=limit=0.84:level=false,\
+         aresample=48000,asetpts=N/SR/TB[aout]",
         sounds.len() + 1
     ));
 }
@@ -1043,10 +1047,10 @@ mod tests {
         );
         assert!(g.contains(":eval=frame,crop=1080:850:x='("), "{g}");
         assert!(
-            g.contains("amovie='/k/whoosh.wav',aresample=48000,aformat=channel_layouts=stereo,volume=-6.0dB,adelay=2900:all=1[sx0]"),
+            g.contains("amovie='/k/whoosh.wav',aresample=48000,aformat=channel_layouts=stereo,volume=-4.0dB,adelay=2900:all=1[sx0]"),
             "{g}"
         );
-        assert!(g.contains("[main][sx0]amix=inputs=2:duration=first:normalize=0"));
+        assert!(g.contains("[main][sx0]amix=inputs=2:duration=first:normalize=0,alimiter"));
         assert!(g.ends_with("[aout]"));
     }
 

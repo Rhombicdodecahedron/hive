@@ -136,8 +136,9 @@ pub struct Placed {
 const APART: f64 = 0.7;
 /// One sound every this many seconds at most, on average: an edit, not a soundboard.
 const EVERY: f64 = 2.5;
-/// The kit's levels are set under a voice-over; a streamer talks over the game, quieter.
-const UNDER: f64 = -4.0;
+/// The kit's levels are set under a voice-over at -16 LUFS; a little lower over a game's
+/// sound too.
+const UNDER: f64 = -2.0;
 
 /// The sounds for `cues` (clip seconds), within `until` (the clip and its end card).
 pub fn place(kit: &Kit, cues: &[(f64, Cue)], until: f64, seed: usize) -> Vec<Placed> {
@@ -307,7 +308,7 @@ mod tests {
             "the peak wins over the cut next to it; no pop in the kit"
         );
         assert_eq!(s[0].file, PathBuf::from("i.wav"));
-        assert!((s[0].start - 5.29).abs() < 1e-9 && (s[0].gain + 8.0).abs() < 1e-9);
+        assert!((s[0].start - 5.29).abs() < 1e-9 && (s[0].gain + 6.0).abs() < 1e-9);
         assert!((s[1].start - 8.9).abs() < 1e-9);
     }
 
