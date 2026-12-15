@@ -3,6 +3,14 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.20.0 (2026-12-15)
+
+- `hive clips auto` writes each agent's step in `events.jsonl` beside the clips, one JSON line
+  each: a moment proposed (the searcher), judged and kept or left out with why (the judge),
+  recut (the thread), made (the edit), watched (the viewer: what they understood, what they
+  missed), set aside. Each line names the moment (its number among those proposed), who did
+  the step and the LLM behind it, for a page to follow the run and runs to be compared.
+
 ## 0.19.0 (2026-12-15)
 
 - Clips are edited, not only cut: the frame punching in and out on the cuts and every few

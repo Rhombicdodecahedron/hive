@@ -204,6 +204,7 @@ fn default_out(video: &Path) -> PathBuf {
 
 fn moment_from(segments: &str, hook: &str, caption: &str) -> Result<Moment> {
     Ok(Moment {
+        id: 0,
         tease: None,
         punch: None,
         keywords: vec![],

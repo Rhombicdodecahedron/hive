@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::chat;
+use crate::events::{Events, by};
 use crate::llm::{Llm, Part};
 use crate::loud;
 use crate::media::Media;
@@ -113,6 +114,8 @@ const THREAD_ROUNDS: usize = 2;
 /// A clip is watched at most this many times: made, recut once from what the viewer missed,
 /// watched again.
 const VIEWINGS: usize = 2;
+/// The steps of a run, beside its clips.
+pub const EVENTS: &str = "events.jsonl";
 
 /// Whether a moment is worth making, and why not.
 #[derive(Debug, Clone, Serialize)]
@@ -153,6 +156,8 @@ pub struct Studio {
     /// The silences between lines cut: for talk (a podcast), not gameplay, where every cut
     /// shows as a jump in the game.
     pauses: bool,
+    /// What each agent did with each moment, for a page to follow and runs to be compared.
+    events: Events,
 }
 
 impl Studio {
@@ -172,7 +177,13 @@ impl Studio {
             montage: true,
             sounds: None,
             pauses: false,
+            events: Events::default(),
         }
+    }
+
+    /// Who answers for the agents' steps: the LLM's name, or nobody.
+    fn agent(&self) -> String {
+        self.llm_name().unwrap_or_default()
     }
 
     /// The silences between lines cut (talk, not gameplay).
@@ -560,6 +571,17 @@ impl Studio {
         } else {
             opts.count * 2
         });
+        let agent = self.agent();
+        for (i, m) in out.iter_mut().enumerate() {
+            m.id = i as u32 + 1;
+            self.events.moment(
+                "proposed",
+                by::SEARCHER,
+                &agent,
+                m,
+                serde_json::json!({"why": m.why}),
+            );
+        }
         Ok(out)
     }
 
@@ -806,6 +828,13 @@ impl Studio {
                         m.hook,
                         times.len()
                     ));
+                    self.events.moment(
+                        "left_out",
+                        by::JUDGE,
+                        "",
+                        &m,
+                        serde_json::json!({"why": format!("trop sombre : {dark} images sur {} sont noires", times.len())}),
+                    );
                     continue;
                 }
             }
@@ -819,6 +848,9 @@ impl Studio {
                 looked,
                 m.hook
             ));
+            let agent = self.agent();
+            self.events
+                .moment("judging", by::JUDGE, &agent, &m, serde_json::json!({}));
             let span = m.span();
             let from = (span.start - BEFORE).max(0.0);
             let to = (span.end + AFTER).min(duration);
@@ -855,6 +887,13 @@ impl Studio {
             };
             if !story.keep {
                 say(&format!("left out \"{}\": {}", m.hook, story.why));
+                self.events.moment(
+                    "left_out",
+                    by::JUDGE,
+                    &agent,
+                    &m,
+                    serde_json::json!({"why": story.why}),
+                );
                 continue;
             }
             if let Some(score) = story.score().filter(|s| *s < STORY_BAR) {
@@ -862,6 +901,13 @@ impl Studio {
                     "left out \"{}\": too weak ({score:.1}/10), {}",
                     m.hook, story.why
                 ));
+                self.events.moment(
+                    "left_out",
+                    by::JUDGE,
+                    &agent,
+                    &m,
+                    serde_json::json!({"why": story.why, "score": score, "bar": STORY_BAR}),
+                );
                 continue;
             }
             let mut better = m.clone();
@@ -904,12 +950,37 @@ impl Studio {
                 better.score,
                 better.length()
             ));
+            self.events.moment(
+                "kept",
+                by::JUDGE,
+                &agent,
+                &better,
+                serde_json::json!({
+                    "why": better.why,
+                    "punch": better.punch.as_ref().map(|p| &p.text),
+                    "keywords": better.keywords,
+                    "effects": better.effects.iter().map(|e| &e.kind).collect::<Vec<_>>(),
+                }),
+            );
             kept.push(better);
         }
         if llm.is_some() {
             kept.sort_by(|a, b| b.score.total_cmp(&a.score));
         }
         Ok(kept)
+    }
+
+    fn made_event(&self, clip: &Made) {
+        self.events.moment(
+            "made",
+            by::EDIT,
+            "",
+            &clip.moment,
+            serde_json::json!({
+                "file": clip.file.file_name().map(|n| n.to_string_lossy().into_owned()),
+                "seconds": (clip.seconds * 10.0).round() / 10.0,
+            }),
+        );
     }
 
     /// The finished clip watched by someone who never saw the stream: frames through it and
@@ -935,6 +1006,20 @@ impl Studio {
             let Some(v) = self.watch(llm.as_ref(), &clip, words)? else {
                 return Ok(Some(clip));
             };
+            self.events.moment(
+                "viewed",
+                by::VIEWER,
+                &llm.name(),
+                &clip.moment,
+                serde_json::json!({
+                    "verdict": v.verdict,
+                    "story": v.story,
+                    "missing": v.missing,
+                    "watch": v.watch,
+                    "why": v.why,
+                    "file": clip.file.file_name().map(|n| n.to_string_lossy().into_owned()),
+                }),
+            );
             if v.good() {
                 say(&format!(
                     "a viewer got \"{}\" ({:.0}/10): {}",
@@ -956,6 +1041,7 @@ impl Studio {
                     &clip,
                     &format!("{}\n\nCe qu'il a compris : {}", missed, v.story),
                 );
+                self.set_aside_event(&clip, &missed);
                 return Ok(None);
             }
             say(&format!(
@@ -979,12 +1065,28 @@ impl Studio {
                     &clip,
                     &format!("{missed}\n\nLe monteur n'a pas pu le recouper."),
                 );
+                self.set_aside_event(&clip, &missed);
                 return Ok(None);
             };
             let shown = self.clip_words(video, words, &m, &opts.language, say);
             clip = self.make(video, &shown, &m, &clip.file)?;
         }
         Ok(Some(clip))
+    }
+
+    fn set_aside_event(&self, clip: &Made, why: &str) {
+        let name = clip
+            .file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.events.moment(
+            "set_aside",
+            by::VIEWER,
+            "",
+            &clip.moment,
+            serde_json::json!({"why": why, "file": format!("{SET_ASIDE}/{name}")}),
+        );
     }
 
     /// One viewer's look at a finished clip: 16 frames through it and its words, in order.
@@ -1089,15 +1191,19 @@ impl Studio {
             }
             let loose = thread.loose.join("; ");
             if thread.drop || thread.segments.is_empty() || round == THREAD_ROUNDS {
-                say(&format!(
-                    "left out \"{}\": hard to follow ({})",
-                    m.hook,
-                    if loose.is_empty() {
-                        &thread.story
-                    } else {
-                        &loose
-                    }
-                ));
+                let why = if loose.is_empty() {
+                    &thread.story
+                } else {
+                    &loose
+                };
+                say(&format!("left out \"{}\": hard to follow ({why})", m.hook));
+                self.events.moment(
+                    "left_out",
+                    by::THREAD,
+                    &llm.name(),
+                    &m,
+                    serde_json::json!({"why": why}),
+                );
                 return Ok(None);
             }
             let recut = Moment {
@@ -1107,6 +1213,13 @@ impl Studio {
             match recut.validated(duration, opts.min, opts.max) {
                 Ok(r) => {
                     say(&format!("recut \"{}\" to tie its thread: {loose}", r.hook));
+                    self.events.moment(
+                        "recut",
+                        by::THREAD,
+                        &llm.name(),
+                        &r,
+                        serde_json::json!({"why": loose, "for_viewer": !viewer.is_empty()}),
+                    );
                     m = r;
                 }
                 Err(why) => {
@@ -1799,6 +1912,7 @@ impl Studio {
         opts: &Options,
         say: &dyn Fn(&str),
     ) -> Result<Vec<Made>> {
+        self.events.start(&out_dir.join(EVENTS));
         let words = self.words(video, &opts.language, say)?;
         let notes = self.notes(video, &words, say)?;
         let moments = self.moments_from(video, &notes, opts, say)?;
@@ -1815,10 +1929,19 @@ impl Studio {
         let mut kept: Vec<Moment> = Vec::new();
         for m in judged {
             match kept.iter().find(|k| k.overlaps(&m)) {
-                Some(k) => say(&format!(
-                    "left out \"{}\": the same scene as \"{}\"",
-                    m.hook, k.hook
-                )),
+                Some(k) => {
+                    say(&format!(
+                        "left out \"{}\": the same scene as \"{}\"",
+                        m.hook, k.hook
+                    ));
+                    self.events.moment(
+                        "left_out",
+                        by::JUDGE,
+                        "",
+                        &m,
+                        serde_json::json!({"why": format!("même scène que « {} »", k.hook)}),
+                    );
+                }
                 None => kept.push(m),
             }
         }
@@ -1830,6 +1953,8 @@ impl Studio {
             }
             let file = out_dir.join(format!("{:02}-{}.mp4", made.len() + 1, slug(&m.hook)));
             say(&format!("making \"{}\" ({:.0} s)", m.hook, m.length()));
+            self.events
+                .moment("making", by::EDIT, "", &m, serde_json::json!({}));
             let shown = self.clip_words(video, &words, &m, &opts.language, say);
             let clip = self.make(video, &shown, &m, &file)?;
             // a viewer who never saw the stream watches it before it is kept
@@ -1837,6 +1962,7 @@ impl Studio {
                 continue;
             };
             write_caption(out_dir, &clip, &Self::title(video))?;
+            self.made_event(&clip);
             made.push(clip);
         }
         if opts.teasers > 0 {
@@ -1852,9 +1978,17 @@ impl Studio {
                         part.hook,
                         part.length()
                     ));
+                    self.events.moment(
+                        "making",
+                        by::EDIT,
+                        "",
+                        &part,
+                        serde_json::json!({"part": n}),
+                    );
                     let shown = self.clip_words(video, &words, &part, &opts.language, say);
                     let clip = self.make(video, &shown, &part, &file)?;
                     write_caption(out_dir, &clip, &Self::title(video))?;
+                    self.made_event(&clip);
                     made.push(clip);
                 }
             }
@@ -2144,6 +2278,7 @@ mod tests {
 
     fn moment(segs: &[(f64, f64)]) -> Moment {
         Moment {
+            id: 0,
             tease: None,
             punch: None,
             keywords: vec![],

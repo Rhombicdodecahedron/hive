@@ -32,6 +32,10 @@ impl std::fmt::Display for Segment {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Moment {
+    /// Its number among the moments proposed for a video, from 1; 0: not numbered (made by
+    /// hand). Steps in `events.jsonl` name it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub id: u32,
     /// One to four parts, in order; the clip plays them back to back.
     pub segments: Vec<Segment>,
     /// The line written on top of the clip.
@@ -61,6 +65,10 @@ pub struct Moment {
     /// captions whenever they show.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<String>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// A line said in the clip, written big on screen as it is said: the key point a viewer
@@ -352,6 +360,7 @@ impl Teaser {
     pub fn moments(&self, duration: f64, min: f64, max: f64) -> Result<(Moment, Moment), String> {
         let part = |segments: &[Segment], hook: &str| {
             Moment {
+                id: 0,
                 segments: segments.to_vec(),
                 hook: hook.to_owned(),
                 caption: self.caption.clone(),
@@ -690,6 +699,7 @@ fn moment(v: &Value) -> Option<Moment> {
     };
     let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
     Some(Moment {
+        id: 0,
         segments,
         hook: text("hook"),
         caption: text("caption"),
@@ -998,6 +1008,7 @@ mod tests {
     #[test]
     fn validation_orders_merges_and_checks_length() {
         let m = Moment {
+            id: 0,
             tease: None,
             punch: None,
             keywords: vec![],
@@ -1047,6 +1058,7 @@ mod tests {
     #[test]
     fn overlapping_moments_are_the_same_moment() {
         let a = Moment {
+            id: 0,
             tease: None,
             punch: None,
             keywords: vec![],

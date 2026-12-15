@@ -21,6 +21,7 @@ pub mod chat;
 pub mod edges;
 pub mod edit;
 mod error;
+pub mod events;
 pub mod insights;
 pub mod llm;
 pub mod loud;

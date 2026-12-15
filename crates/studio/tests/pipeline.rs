@@ -265,6 +265,25 @@ fn makes_the_clips_the_llm_picks_and_leaves_out_the_dark_one() {
     );
     let viewer = seen[8]["body"]["messages"][0]["content"].as_str().unwrap();
     assert!(viewer.contains("never seen this streamer"), "{viewer}");
+    // each step is in events.jsonl beside the clips, the moment it is about named
+    let steps: Vec<serde_json::Value> = std::fs::read_to_string(out.join("events.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let kinds: Vec<&str> = steps.iter().map(|s| s["kind"].as_str().unwrap()).collect();
+    assert!(kinds.contains(&"proposed") && kinds.contains(&"kept") && kinds.contains(&"viewed"));
+    assert_eq!(
+        kinds.iter().filter(|k| **k == "made").count(),
+        made.len(),
+        "{kinds:?}"
+    );
+    assert!(
+        steps
+            .iter()
+            .filter(|s| s["kind"] == "made")
+            .all(|s| s["id"].as_u64() > Some(0))
+    );
     let thread_system = seen[3]["body"]["messages"][0]["content"].as_str().unwrap();
     assert!(thread_system.contains("loose threads"), "{thread_system}");
     let text_of = |i: usize| {
@@ -376,6 +395,7 @@ fn a_streams_clip_has_its_webcam_on_top_and_ends_on_the_channel() {
     let stream = hive_studio::render::Stream::new([0.7, 0.0, 0.3, 0.3], "skeesox", None).unwrap();
     let studio = Studio::new(dir.join("work"), None, None).with_stream(Some(stream));
     let m = hive_studio::Moment {
+        id: 0,
         tease: None,
         punch: None,
         keywords: vec![],
@@ -424,6 +444,7 @@ fn a_clip_that_opens_on_its_peak_plays_it_first_then_the_story() {
     let src = video(&dir);
     let studio = Studio::new(dir.join("work"), None, None);
     let m = hive_studio::Moment {
+        id: 0,
         tease: Some(12.0),
         punch: None,
         keywords: vec![],
@@ -468,6 +489,7 @@ fn two_creators_cameras_go_on_top_and_nothing_is_added_at_the_end() {
     .unwrap();
     let studio = Studio::new(dir.join("work"), None, None).with_stream(Some(cams));
     let m = hive_studio::Moment {
+        id: 0,
         tease: None,
         punch: None,
         keywords: vec![],
@@ -597,6 +619,7 @@ fn a_clip_follows_its_template() {
     .unwrap();
     let studio = Studio::new(dir.join("work"), None, None).with_template(Some(t));
     let m = hive_studio::Moment {
+        id: 0,
         tease: None,
         punch: None,
         keywords: vec![],
@@ -714,6 +737,7 @@ fn a_dark_game_lit_by_a_lamp_is_kept_a_black_screen_isnt_unless_asked() {
     let src = lit_dark(&dir);
     let studio = Studio::new(dir.join("work"), None, None);
     let moment = |a: f64, b: f64| Moment {
+        id: 0,
         tease: None,
         punch: None,
         keywords: vec![],
