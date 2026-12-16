@@ -10,7 +10,7 @@ use hive_core::{
     Device, Direction, ElementId, Error, Handle, Media, Post, Rect, Result, Selector, Serial, Ui,
     Visibility, keycode,
 };
-use hive_tiktok::{App, PostAction, ProfileChange, TikTok, Which};
+use hive_tiktok::{App, PostAction, ProfileChange, Scroll, TikTok, Which};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -36,6 +36,8 @@ enum Screen {
     Analysis,
     // "Edit profile"'s Name or Username screen
     Field,
+    // the Home tab: the feeds, "For You" among them
+    Feed,
 }
 
 /// The Share sheet's last row, as TikTok 47 lists it on one's own video; six show at a time.
@@ -166,6 +168,14 @@ struct FakeTikTok {
     /// The blocks of words on the video, where they sit: TikTok drops each in the middle.
     overlays: Vec<(String, Rect)>,
     no_text_tool: bool,
+    /// "For You": what each video is ("video", "live", "ad"), the one showing, whether the
+    /// For You tab was opened, the videos liked; after a swipe onto `stray_at`, TikTok shows a
+    /// profile instead (a tap gone astray).
+    feed: Vec<&'static str>,
+    feed_at: usize,
+    on_for_you: bool,
+    liked: Vec<usize>,
+    stray_at: Option<usize>,
 }
 
 impl FakeTikTok {
@@ -241,6 +251,11 @@ impl FakeTikTok {
             look: Rc::new(Cell::new(1)),
             overlays: vec![],
             no_text_tool: false,
+            feed: vec!["video", "video", "live", "video", "ad", "video"],
+            feed_at: 0,
+            on_for_you: false,
+            liked: vec![],
+            stray_at: None,
         }
     }
 
@@ -482,6 +497,22 @@ impl Ui for FakeTikTok {
             {
                 vec![]
             }
+            Home | Feed if s.contains("description(\"Home\")") => ids(&["tab_home"]),
+            Feed if s.contains("description(\"Profile\")") => ids(&["tab_profile"]),
+            Feed if s.contains("text(\"For You\")") => ids(&["for_you"]),
+            Feed if s.contains("Search") => panic!("a new account never searches"),
+            Feed if self.on_for_you
+                && s.contains("descriptionStartsWith(\"Like video.\")")
+                && self.feed[self.feed_at] != "live" =>
+            {
+                ids(&["like_button"])
+            }
+            Feed if self.on_for_you
+                && s.contains("sponsored")
+                && self.feed[self.feed_at] != "video" =>
+            {
+                ids(&["not_a_video"])
+            }
             Home if s.contains("description(\"Profile\")") => ids(&["tab_profile"]),
             Home if self.edit_profile && s.contains("text(\"Edit profile\")") => ids(&["edit"]),
             // TikTok 47: a pencil top left, and the grid's pictures, focusable too
@@ -634,6 +665,12 @@ impl Ui for FakeTikTok {
 
     fn rect(&mut self, el: &ElementId) -> Result<Rect> {
         Ok(match el.0.as_str() {
+            "for_you" => Rect {
+                x: 705,
+                y: 80,
+                width: 196,
+                height: 174,
+            },
             "label" => Rect {
                 x: 100,
                 y: 500,
@@ -741,6 +778,12 @@ impl Ui for FakeTikTok {
     fn click(&mut self, el: &ElementId) -> Result<()> {
         use Screen::*;
         match el.0.as_str() {
+            "tab_home" => {
+                self.screen = Feed;
+                self.on_for_you = false;
+            }
+            "tab_profile" if self.screen == Feed => self.screen = Home,
+            "like_button" => panic!("liking with the button could take a like back"),
             "sound_x" => self.auto_sound = None,
             "text_tool" => {
                 self.text_open = true;
@@ -949,6 +992,9 @@ impl Ui for FakeTikTok {
     }
 
     fn tap(&mut self, x: i32, y: i32) -> Result<()> {
+        if self.screen == Screen::Feed && (705..=901).contains(&x) && (80..=254).contains(&y) {
+            self.on_for_you = true;
+        }
         if self.screen == Screen::Analysis && (268..=1003).contains(&y) {
             self.tab = if x >= 827 {
                 2
@@ -967,6 +1013,21 @@ impl Ui for FakeTikTok {
                 self.picked.push(i);
             }
         }
+        Ok(())
+    }
+
+    fn double_tap(&mut self, x: i32, y: i32) -> Result<()> {
+        assert!(
+            self.screen == Screen::Feed && self.on_for_you,
+            "a double tap off the feed"
+        );
+        assert_eq!(
+            self.feed[self.feed_at], "video",
+            "only ordinary videos are liked"
+        );
+        assert!(x < 888, "a like lands left of the buttons, not on them");
+        self.liked.push(self.feed_at);
+        let _ = y;
         Ok(())
     }
 
@@ -1023,6 +1084,13 @@ impl Ui for FakeTikTok {
         Ok(())
     }
     fn swipe(&mut self, _: Rect, d: Direction) -> Result<()> {
+        if self.screen == Screen::Feed && self.on_for_you && d == Direction::Up {
+            self.feed_at = (self.feed_at + 1) % self.feed.len();
+            if self.stray_at == Some(self.feed_at) {
+                self.stray_at = None;
+                self.screen = Screen::Home;
+            }
+        }
         if self.screen == Screen::Player && d == Direction::Up {
             self.playing = (self.playing + 1).min(self.videos.len().saturating_sub(1));
         }
@@ -1229,6 +1297,9 @@ fn quick_app() -> App {
     ) = (0.5, 0.5, 0.5, 0.5, 0.3, 0.3, 0.5, 0.5, 0.4);
     t.insights = 0.0;
     t.profile = 0.0;
+    app.feed.watch = [5, 15];
+    app.feed.long_watch = [20, 30];
+    app.feed.glance = [5, 10];
     app
 }
 
@@ -2154,4 +2225,69 @@ fn a_post_without_its_words_is_never_posted() {
         .unwrap();
     assert!(!report.posted && !ui.posted, "{report:?}");
     assert!(report.problems.iter().any(|p| p.contains("Text tool")));
+}
+
+#[test]
+fn a_new_account_scrolls_for_you_and_likes_only_ordinary_videos() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("noobtodev", &["noobtodev"]);
+    let dev = device();
+    let mut say = |_: &str| {};
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .scroll_for_you(Scroll {
+            minutes: 0.02,
+            likes: 3,
+        })
+        .unwrap();
+    assert!(report.problems.is_empty(), "{report:?}");
+    assert!(report.watched > 3, "{report:?}");
+    assert!(
+        report.skipped > 0,
+        "the LIVE and the ad swiped past: {report:?}"
+    );
+    assert_eq!(report.liked as usize, ui.liked.len());
+    assert!(
+        (1..=3).contains(&report.liked),
+        "a few likes, never more than asked: {report:?}"
+    );
+    assert!(!ui.posted);
+}
+
+#[test]
+fn no_like_asked_means_none_given() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("noobtodev", &["noobtodev"]);
+    let dev = device();
+    let mut say = |_: &str| {};
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .scroll_for_you(Scroll {
+            minutes: 0.01,
+            likes: 0,
+        })
+        .unwrap();
+    assert!(report.problems.is_empty(), "{report:?}");
+    assert_eq!(report.liked, 0);
+    assert!(ui.liked.is_empty());
+}
+
+#[test]
+fn a_screen_opened_by_mistake_is_left_for_the_feed() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("noobtodev", &["noobtodev"]);
+    ui.stray_at = Some(1);
+    let dev = device();
+    let mut lines = Vec::new();
+    let mut say = |l: &str| lines.push(l.to_owned());
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .scroll_for_you(Scroll {
+            minutes: 0.02,
+            likes: 1,
+        })
+        .unwrap();
+    assert!(report.problems.is_empty(), "{report:?}");
+    assert!(
+        lines.iter().any(|l| l.contains("going back to it")),
+        "{lines:?}"
+    );
+    assert!(ui.screen == Screen::Feed && ui.on_for_you);
 }

@@ -251,6 +251,14 @@ impl Ui for Session {
         .map(drop)
     }
 
+    fn double_tap(&mut self, x: i32, y: i32) -> Result<()> {
+        self.post(
+            "/appium/gestures/double_click",
+            json!({"offset": {"x": x, "y": y}}),
+        )
+        .map(drop)
+    }
+
     fn long_press(&mut self, x: i32, y: i32, ms: u32) -> Result<()> {
         self.post(
             "/appium/gestures/long_click",

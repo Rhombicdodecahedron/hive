@@ -27,6 +27,7 @@ ureq.workspace = true
 clap.workspace = true
 tiny_http.workspace = true
 jiff.workspace = true
+rand.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
 ctrlc.workspace = true

@@ -7,6 +7,7 @@ mod home;
 mod mcp;
 mod queue;
 mod serve;
+mod warm;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -187,6 +188,42 @@ enum Command {
         #[arg(long)]
         phone: Option<Serial>,
     },
+    /// A new account: the country its audience is in (its phone is checked before TikTok opens
+    /// on it) and its warm-up from the day it was made. Without options, what it is set to.
+    Account {
+        account: Handle,
+        /// US, GB (UK), CA or AU; "none" to stop checking.
+        #[arg(long)]
+        country: Option<String>,
+        /// The account was made today: its warm-up starts now.
+        #[arg(long, conflicts_with = "born")]
+        new: bool,
+        /// The day it was made, if not today ("2026-12-16"); "none" to end its warm-up.
+        #[arg(long)]
+        born: Option<String>,
+        /// The phone that holds it (as `hive bind`).
+        #[arg(long)]
+        phone: Option<Serial>,
+    },
+    /// Whether a phone looks like it is in a country: VPN, SIM, time zone, location, language.
+    Region {
+        #[arg(long)]
+        phone: Option<Serial>,
+        /// US, GB, CA or AU (by default the country of the account bound to the phone).
+        #[arg(long)]
+        country: Option<String>,
+    },
+    /// Scroll For You on an account like a person, for its warm-up: today's minutes and likes
+    /// unless given. Never comments, searches or follows (that's yours to do by hand).
+    Warmup {
+        account: Handle,
+        #[arg(long)]
+        minutes: Option<f64>,
+        #[arg(long)]
+        likes: Option<u32>,
+        #[arg(long)]
+        phone: Option<Serial>,
+    },
     /// A picture of the phone's screen, or its UI elements as XML (to fix a selector).
     Screen {
         #[arg(long)]
@@ -221,6 +258,14 @@ enum QueueAction {
 
 fn say(line: &str) {
     println!("  {line}");
+}
+
+fn onoff(v: Option<bool>) -> &'static str {
+    match v {
+        Some(true) => "on",
+        Some(false) => "off",
+        None => "?",
+    }
 }
 
 fn pick_phone(hive: &Hive, phone: Option<Serial>) -> Result<Serial> {
@@ -487,6 +532,140 @@ fn run(cli: Cli) -> Result<()> {
                     &mut say,
                 )?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+        }
+        Command::Account {
+            account,
+            country,
+            new,
+            born,
+            phone,
+        } => {
+            let home = home::Home::locate()?;
+            let mut config = home.config()?;
+            let changed = country.is_some() || new || born.is_some() || phone.is_some();
+            let a = config.accounts.entry(account.clone()).or_default();
+            if let Some(c) = country {
+                a.country = if c.eq_ignore_ascii_case("none") {
+                    None
+                } else {
+                    let known = hive_core::country(&c).with_context(|| {
+                        format!("{c} isn't a country hive knows: US, GB (UK), CA or AU")
+                    })?;
+                    Some(known.code.to_owned())
+                };
+            }
+            if new {
+                a.born = Some(warm::today());
+            }
+            if let Some(b) = born {
+                a.born = if b.eq_ignore_ascii_case("none") {
+                    None
+                } else {
+                    Some(
+                        b.parse()
+                            .with_context(|| format!("{b} isn't a day like 2026-12-16"))?,
+                    )
+                };
+            }
+            if phone.is_some() {
+                a.phone = phone;
+            }
+            let a = a.clone();
+            if changed {
+                home.save_config(&config)?;
+            }
+            println!(
+                "@{account}  phone: {}  country: {}  made: {}",
+                a.phone.as_ref().map_or("any".into(), |p| p.to_string()),
+                a.country.as_deref().unwrap_or("not checked"),
+                a.born.map_or("not known".into(), |d| d.to_string()),
+            );
+            let hive = Hive::open()?;
+            if let Some(day) = hive.warm_day(&account, &config) {
+                if day.warming() {
+                    println!("  warm-up {}", day.summary());
+                    for l in warm::by_hand(&day) {
+                        println!("  by hand: {l}");
+                    }
+                    match hive.warmed_on(&account) {
+                        Some(d) if d == warm::today() => println!("  scrolled today"),
+                        Some(d) => println!("  last scrolled {d}"),
+                        None => println!("  not scrolled yet (hive warmup @{account})"),
+                    }
+                } else {
+                    println!("  warm-up over: an ordinary account");
+                }
+            }
+            match hive.may_post_now(&account, &config) {
+                Ok(()) => println!("  may post now"),
+                Err(why) => println!("  holds its videos: {why}"),
+            }
+        }
+        Command::Region { phone, country } => {
+            let hive = Hive::open()?;
+            let serial = pick_phone(&hive, phone)?;
+            let config = hive.config()?;
+            let code = match country {
+                Some(c) => c,
+                None => config
+                    .accounts
+                    .values()
+                    .filter(|a| a.phone.as_ref() == Some(&serial))
+                    .find_map(|a| a.country.clone())
+                    .context("no account bound to this phone has a country: say --country US")?,
+            };
+            let r = hive.region(&serial, &code)?;
+            let l = &r.looks;
+            println!(
+                "{serial}: language {}, time zone {}, SIM {}, VPN {}, location {}, mobile data {}, \
+                 Bluetooth {}",
+                l.locale,
+                l.time_zone,
+                if l.sim { "in" } else { "out" },
+                if l.vpn { "on" } else { "off" },
+                onoff(l.location),
+                onoff(l.mobile_data),
+                onoff(l.bluetooth),
+            );
+            if r.verdict.ok() {
+                println!("  looks like it is in {}", r.country);
+            } else {
+                println!("  doesn't look like it is in {} yet:", r.country);
+            }
+            for b in &r.verdict.blocking {
+                println!("  - {b}");
+            }
+            for a in &r.verdict.advice {
+                println!("  - (advice) {a}");
+            }
+            if !r.verdict.ok() {
+                std::process::exit(1);
+            }
+        }
+        Command::Warmup {
+            account,
+            minutes,
+            likes,
+            phone,
+        } => {
+            let hive = Hive::open()?;
+            let w = hive.warm_up(
+                &account,
+                phone.as_ref(),
+                minutes,
+                likes,
+                &hive_core::Cancel::new(),
+                &mut say,
+            )?;
+            for n in &w.report.notes {
+                println!("{n}");
+            }
+            for p in &w.report.problems {
+                println!("problem: {p}");
+            }
+            for l in &w.by_hand {
+                println!("by hand today: {l}");
             }
         }
         Command::Video {

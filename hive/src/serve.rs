@@ -12,6 +12,8 @@
 //!                                          them (photo: a path, from /api/uploads); none: read → job
 //!   POST   /api/accounts/{account}/video   {nth? | caption? | all?, visibility | delete, draft?}:
 //!                                          who can see a video, or delete it          → job
+//!   GET    /api/accounts/{account}/warmup  a new account's warm-up: day, what's asked, held?
+//!   POST   /api/accounts/{account}/warmup  {minutes?, likes?, phone?}: scroll For You → job
 //!   GET    /api/jobs, /api/jobs/{id}
 //!   GET    /api/queue
 //!   POST   /api/queue                      plan a post: {…, at}                  → entry
@@ -33,6 +35,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::engine::{Hive, PhoneView};
 use crate::queue::{Entry, Queue, Status, local, parse_time};
+use crate::warm;
 
 const DASHBOARD: &str = include_str!("dashboard.html");
 const KEEP_JOBS: usize = 40;
@@ -446,7 +449,60 @@ fn scheduler(state: Shared) {
                 run_entry(&state, e);
             }
         }
+        daily_warm_ups(&state);
         thread::sleep(Duration::from_secs(5));
+    }
+}
+
+/// Each account still warming up is scrolled once a day, at its own time of the afternoon and
+/// evening, when no other job holds a phone. One that fails is tried again half an hour later.
+fn daily_warm_ups(state: &Shared) {
+    let Ok(config) = state.hive.config() else {
+        return;
+    };
+    let now = jiff::Zoned::now();
+    for (handle, account) in &config.accounts {
+        let Some(born) = account.born else {
+            continue;
+        };
+        let day = hive_core::warmup::Day::of(warm::day_of(born, now.date()));
+        if !day.warming()
+            || state.hive.warmed_on(handle) == Some(now.date())
+            || now.time() < warm::slot(handle, now.date())
+        {
+            continue;
+        }
+        let key = format!("warm-up @{handle}");
+        let mut retry = state.retry_at.lock().unwrap();
+        if retry.get(&key).is_some_and(|t| *t > Instant::now()) || state.running_jobs() > 0 {
+            continue;
+        }
+        retry.insert(key, Instant::now() + Duration::from_secs(1800));
+        drop(retry);
+        let handle = handle.clone();
+        state.start_job(
+            "warmup",
+            format!("warm-up of @{handle}, day {}", day.day),
+            None,
+            move |st, cancel, say| {
+                let w = st.hive.warm_up(&handle, None, None, None, cancel, say)?;
+                warm_up_lines(&w, say);
+                Ok(serde_json::to_value(w)?)
+            },
+        );
+        return;
+    }
+}
+
+fn warm_up_lines(w: &warm::WarmUp, say: &mut dyn FnMut(&str)) {
+    for n in &w.report.notes {
+        say(n);
+    }
+    for p in &w.report.problems {
+        say(&format!("problem: {p}"));
+    }
+    for l in &w.by_hand {
+        say(&format!("by hand today: {l}"));
     }
 }
 
@@ -888,6 +944,47 @@ fn route(state: &Shared, method: &Method, parts: &[&str], body: &str) -> Result<
                 });
                 Ok(serde_json::to_value(report)?)
             });
+            (202, json!({"job": id}))
+        }
+        (Method::Get, ["api", "accounts", account, "warmup"]) => {
+            let account = Handle::new(account)?;
+            let config = state.hive.config()?;
+            let day = state.hive.warm_day(&account, &config);
+            (
+                200,
+                json!({
+                    "account": account,
+                    "country": config.accounts.get(&account).and_then(|a| a.country.clone()),
+                    "day": day,
+                    "summary": day.as_ref().map(|d| d.summary()),
+                    "by_hand": day.as_ref().map(warm::by_hand).unwrap_or_default(),
+                    "scrolled_on": state.hive.warmed_on(&account),
+                    "held": state.hive.may_post_now(&account, &config).err(),
+                }),
+            )
+        }
+        (Method::Post, ["api", "accounts", account, "warmup"]) => {
+            let account = Handle::new(account)?;
+            let v: Value = if body.trim().is_empty() {
+                json!({})
+            } else {
+                serde_json::from_str(body).context("the body isn't JSON")?
+            };
+            let minutes = v["minutes"].as_f64();
+            let likes = v["likes"].as_u64().map(|n| n.min(50) as u32);
+            let only = v["phone"].as_str().map(Serial::new).transpose()?;
+            let id = state.start_job(
+                "warmup",
+                format!("warm-up of @{account}"),
+                None,
+                move |st, cancel, say| {
+                    let w =
+                        st.hive
+                            .warm_up(&account, only.as_ref(), minutes, likes, cancel, say)?;
+                    warm_up_lines(&w, say);
+                    Ok(serde_json::to_value(w)?)
+                },
+            );
             (202, json!({"job": id}))
         }
         (Method::Post, ["api", "accounts", account, "video"]) => {

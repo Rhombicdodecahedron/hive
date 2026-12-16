@@ -134,6 +134,34 @@ different phones run at the same time.
 A phone can also stay on its charger across the room: `adb tcpip 5555` once over USB
 (or Android's *Wireless debugging*), then `hive connect 192.168.1.20:5555`.
 
+## New accounts
+
+TikTok shows a new video first to people near where it was posted from, and judges a new
+account in its first days: post from Switzerland and the audience is German; post on day one,
+search, or post three times a day, and the account is "cooked" for good. So an account made for
+an audience abroad gets two things from Hive:
+
+```sh
+hive account @newpage --new --country US --phone RFCT20X4KQB
+hive region --phone RFCT20X4KQB      # does the phone look American yet?
+hive warmup @newpage                 # today's scroll of For You
+```
+
+- **Its country.** Before TikTok opens on the account, Hive checks its phone in one adb
+  round trip: a VPN or proxy on, no SIM card, location off, a time zone of that country. If
+  one is missing, TikTok stays closed and Hive says what to change (a phone left in its own
+  country places the account there). The language, mobile data and Bluetooth are advice.
+- **Its warm-up** (the numbers clipping campaigns give their creators), counted from the day it
+  was made. Days 1 to 3: For You only, 15 to 20 minutes, a few likes, no video. Day 4 on: one
+  video a day the first week, two in the second (ten a week at most), six hours apart, with ten
+  minutes of For You before and after each. Until day 30, `hive serve` scrolls each such
+  account once a day, at a time of the afternoon or evening of its own. A video that comes too
+  soon waits (a planned one is tried again later), never posted early.
+
+Scrolling is a person's: each video watched a few seconds, some longer, likes spread over the
+time with a double tap (which never takes a like back), LIVEs and ads swiped past. Hive never
+comments, searches or follows: `hive account @newpage` says what is left to do by hand that day.
+
 ## Plan posts
 
 ```sh

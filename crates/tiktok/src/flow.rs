@@ -145,6 +145,25 @@ pub struct PostChange {
     pub problems: Vec<String>,
 }
 
+/// A stretch of "For You" scrolled like a person: how long, and how many videos to like.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scroll {
+    pub minutes: f64,
+    pub likes: u32,
+}
+
+/// How a stretch of scrolling went.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct ScrollReport {
+    pub minutes: f64,
+    pub watched: u32,
+    pub liked: u32,
+    /// LIVEs and ads glanced at and swiped past.
+    pub skipped: u32,
+    pub notes: Vec<String>,
+    pub problems: Vec<String>,
+}
+
 /// The bio as "Edit profile" shows it may be cut short ("…") or have its lines joined.
 fn same_bio(want: &str, shown: &str) -> bool {
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -360,6 +379,25 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     fn back(&mut self) -> Result<()> {
         self.pause();
         self.ui.key(keycode::BACK)
+    }
+
+    fn double_tap_at(&mut self, x: i32, y: i32) -> Result<()> {
+        self.pause();
+        self.cancel.check()?;
+        self.ui.double_tap(x, y)
+    }
+
+    /// A wait that a cancel ends early.
+    fn wait(&self, how_long: Duration) -> Result<()> {
+        let end = Instant::now() + how_long;
+        loop {
+            self.cancel.check()?;
+            let now = Instant::now();
+            if now >= end {
+                return Ok(());
+            }
+            thread::sleep((end - now).min(Duration::from_millis(250)));
+        }
     }
 
     /// Whether `selector` stops finding anything within `timeout`.
@@ -2727,6 +2765,124 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 Ok(()) => {}
             }
         }
+        Ok(report)
+    }
+
+    // --- warming a new account up ---------------------------------------------------------
+
+    /// Home, then "For You" at the top, showing a video. False when it didn't.
+    fn open_for_you(&mut self) -> Result<bool> {
+        let (t, f) = (self.app.timeouts.clone(), self.app.feed.clone());
+        let Some(home) = self.find1(&f.home_tab, t.launch)? else {
+            return Ok(false);
+        };
+        self.tap(&home)?;
+        let Some(tab) = self.find1(&f.for_you, t.field)? else {
+            return Ok(false);
+        };
+        let (x, y) = self.ui.rect(&tab)?.center();
+        self.tap_at(x, y, false)?;
+        Ok(self.find1(&f.video, t.video)?.is_some())
+    }
+
+    /// Scroll "For You" as a person would, for `plan.minutes`: watch each video a while (most a
+    /// few seconds, some longer), like `plan.likes` of them spread over the time, glance at
+    /// LIVEs and ads and swipe past. Never searches, comments, follows or opens anything: what
+    /// a new account mustn't do in its first days, and what a person does better by hand.
+    pub fn scroll_for_you(&mut self, plan: Scroll) -> Result<ScrollReport> {
+        let (t, f) = (self.app.timeouts.clone(), self.app.feed.clone());
+        let mut report = ScrollReport::default();
+        (self.say)("opening For You");
+        if !self.open_for_you()? {
+            report
+                .problems
+                .push("For You didn't open on a video: check the phone".into());
+            return Ok(report);
+        }
+        let (w, h) = self.ui.screen_size()?;
+        let like_at = (
+            (f64::from(w) * f.like_spot[0]) as i32,
+            (f64::from(h) * f.like_spot[1]) as i32,
+        );
+        let mean = |r: [u64; 2]| (r[0] + r[1]) as f64 / 2.0;
+        let average_ms =
+            (mean(f.watch) * (1.0 - f.long_share) + mean(f.long_watch) * f.long_share).max(1.0);
+        let total = Duration::from_secs_f64((plan.minutes * 60.0).max(0.0));
+        let start = Instant::now();
+        let mut rng = rand::rng();
+        let mut lost = 0;
+        while start.elapsed() < total {
+            self.cancel.check()?;
+            let skip = !self.ui.find_all(&sel(&f.skip), None)?.is_empty();
+            if !skip && self.find1(&f.video, t.video)?.is_none() {
+                // a stray tap opened something: back to the feed, twice at most
+                lost += 1;
+                if lost > 2 {
+                    report
+                        .problems
+                        .push("the feed went away and didn't come back: check the phone".into());
+                    break;
+                }
+                (self.say)("not on For You any more: going back to it");
+                self.back()?;
+                if !self.open_for_you()? {
+                    report
+                        .problems
+                        .push("For You didn't open again: check the phone".into());
+                    break;
+                }
+                continue;
+            }
+            lost = 0;
+            let left = total.saturating_sub(start.elapsed());
+            let ms = if skip {
+                rng.random_range(f.glance[0].min(f.glance[1])..=f.glance[1])
+            } else if rng.random_bool(f.long_share.clamp(0.0, 1.0)) {
+                rng.random_range(f.long_watch[0].min(f.long_watch[1])..=f.long_watch[1])
+            } else {
+                rng.random_range(f.watch[0].min(f.watch[1])..=f.watch[1])
+            };
+            let watch = Duration::from_millis(ms).min(left);
+            // likes spread over what's left: the chance is what's still to like over the
+            // videos still to come
+            let to_like = plan.likes.saturating_sub(report.liked);
+            let to_come = (left.as_millis() as f64 / average_ms).max(1.0);
+            let like =
+                !skip && to_like > 0 && rng.random_bool((f64::from(to_like) / to_come).min(1.0));
+            if like {
+                self.wait(watch / 2)?;
+                self.double_tap_at(like_at.0, like_at.1)?;
+                report.liked += 1;
+                self.wait(watch / 2)?;
+            } else {
+                self.wait(watch)?;
+            }
+            if skip {
+                report.skipped += 1;
+            } else {
+                report.watched += 1;
+            }
+            if start.elapsed() >= total {
+                break;
+            }
+            let x = w / 10 + rng.random_range(0..=w / 20);
+            let y = h / 4 + rng.random_range(0..=h / 16);
+            self.pause();
+            self.ui.swipe(
+                Rect {
+                    x,
+                    y,
+                    width: w * 7 / 10,
+                    height: h / 2,
+                },
+                Direction::Up,
+            )?;
+        }
+        report.minutes = start.elapsed().as_secs_f64() / 60.0;
+        report.notes.push(format!(
+            "{:.0} min of For You: {} videos watched, {} liked, {} LIVEs or ads swiped past",
+            report.minutes, report.watched, report.liked, report.skipped
+        ));
         Ok(report)
     }
 

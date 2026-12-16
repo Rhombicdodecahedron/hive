@@ -11,5 +11,6 @@ mod screen;
 pub use analysis::PostInsights;
 pub use app::App;
 pub use flow::{
-    OwnPost, PostAction, PostChange, ProfileChange, ProfileReport, ProfileSeen, TikTok, Which,
+    OwnPost, PostAction, PostChange, ProfileChange, ProfileReport, ProfileSeen, Scroll,
+    ScrollReport, TikTok, Which,
 };

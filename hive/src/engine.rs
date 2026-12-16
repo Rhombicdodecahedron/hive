@@ -15,7 +15,8 @@ use hive_core::{
     Visibility, choose_phones,
 };
 use hive_tiktok::{
-    App, OwnPost, PostAction, PostChange, ProfileChange, ProfileReport, ProfileSeen, TikTok, Which,
+    App, OwnPost, PostAction, PostChange, ProfileChange, ProfileReport, ProfileSeen, Scroll,
+    TikTok, Which,
 };
 use hive_uia2::{Session, ensure_installed};
 use jiff::Zoned;
@@ -174,6 +175,12 @@ impl Hive {
             }
         }
         let config = self.config().map_err(|e| Error::Invalid(e.to_string()))?;
+        if !post.draft {
+            self.hold(&post.account, &config)?;
+        }
+        let around = (!post.draft)
+            .then(|| self.around_post(&post.account, &config))
+            .flatten();
         let mut phones = self.adb.phones()?;
         if let Some(only) = only {
             phones.retain(|p| &p.serial == only);
@@ -206,6 +213,22 @@ impl Hive {
                 skipped.push(format!("{label}: busy posting"));
                 continue;
             };
+            match self.region_for(&serial, &post.account, &config) {
+                Ok(Some(r)) if !r.verdict.ok() => {
+                    skipped.push(format!(
+                        "{label}: it doesn't look like it is in {} ({})",
+                        r.country,
+                        r.verdict.blocking.join("; ")
+                    ));
+                    continue;
+                }
+                Err(e) if e.is_waiting() => {
+                    skipped.push(format!("{label}: {e}"));
+                    continue;
+                }
+                Err(e) => return Err(e),
+                Ok(_) => {}
+            }
             say(&format!("{label} ({serial}): waking it up"));
             let dev = self.device(&serial);
             let restore = match open_up(&dev) {
@@ -223,9 +246,10 @@ impl Hive {
                     "deleted {swept} old videos hive had left on the phone"
                 ));
             }
-            match self.post_on(&dev, post, cancel, say) {
+            match self.post_on(&dev, post, around, cancel, say) {
                 Ok((report, pushed)) => {
                     if report.posted {
+                        self.log_post(&post.account);
                         self.remember(|m| m.posted(&serial, &post.account, &now()));
                         remove_from_gallery(&dev, &pushed);
                         rest(&dev, &restore);
@@ -283,6 +307,7 @@ impl Hive {
         &self,
         dev: &AdbDevice,
         post: &Post,
+        around: Option<Scroll>,
         cancel: &Cancel,
         say: &mut dyn FnMut(&str),
     ) -> Result<(PostReport, hive_adb::Pushed), (Error, hive_adb::Pushed)> {
@@ -299,6 +324,15 @@ impl Hive {
         tiktok
             .open_on(&post.account)
             .map_err(|e| (e, none.clone()))?;
+        // a new account scrolls a while before its video, and again after: how a person posts
+        let mut scrolled = Vec::new();
+        if let Some(plan) = around {
+            match tiktok.scroll_for_you(plan) {
+                Ok(r) => scrolled.extend(r.notes),
+                Err(Error::Cancelled) => return Err((Error::Cancelled, none)),
+                Err(e) => scrolled.push(format!("the scroll before stopped: {e}")),
+            }
+        }
         let stamp = Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
         let (kind, files): (GalleryKind, Vec<&std::path::Path>) = match &post.media {
             Media::Video { file } => (GalleryKind::Video, vec![file.as_path()]),
@@ -312,7 +346,16 @@ impl Hive {
             return Err((e, pushed));
         }
         let mut tiktok = TikTok::new(&mut session, dev, &self.app, say).with_cancel(cancel.clone());
-        let result = tiktok.publish_here(post);
+        let mut result = tiktok.publish_here(post);
+        if let (Some(plan), Ok(report)) = (around, result.as_mut())
+            && report.posted
+        {
+            report.notes.append(&mut scrolled);
+            // the video is up: what's left can't undo it, so a cancel just ends the scroll
+            if let Ok(r) = tiktok.scroll_for_you(plan) {
+                report.notes.extend(r.notes);
+            }
+        }
         // what the phone showed when a step went wrong: what fixing it starts from
         if result.as_ref().map_or(true, |r| !r.problems.is_empty())
             && let Ok(xml) = tiktok.screen_xml()
@@ -484,18 +527,19 @@ impl Hive {
         insights: usize,
         say: &mut dyn FnMut(&str),
     ) -> Result<Vec<OwnPost>, Error> {
-        self.on_account_phone(account, only, false, say, |tt| {
+        self.on_account_phone(account, only, false, &Cancel::new(), say, |tt| {
             tt.read_own_posts(account, max, insights)
         })
     }
 
     /// `work` on TikTok, on a phone holding `account` (locked meanwhile). With `stay`, the
     /// phone is left on the screen `work` ended on, for a person or `hive screen` to look at.
-    fn on_account_phone<T>(
+    pub(crate) fn on_account_phone<T>(
         &self,
         account: &Handle,
         only: Option<&Serial>,
         stay: bool,
+        cancel: &Cancel,
         say: &mut dyn FnMut(&str),
         work: impl FnOnce(&mut TikTok<'_, Session, AdbDevice>) -> Result<T, Error>,
     ) -> Result<T, Error> {
@@ -521,12 +565,25 @@ impl Hive {
             serial: serial.clone(),
             why: "busy posting".into(),
         })?;
+        // TikTok opened from the wrong country places the account there for good
+        if let Some(r) = self.region_for(&serial, account, &config)?
+            && !r.verdict.ok()
+        {
+            return Err(Error::PhoneBlocked {
+                serial,
+                why: format!(
+                    "it doesn't look like it is in {} yet: {}",
+                    r.country,
+                    r.verdict.blocking.join("; ")
+                ),
+            });
+        }
         let dev = self.device(&serial);
         let restore = open_up(&dev)?;
         let result = (|| {
             ensure_installed(&dev, &self.home.apks_dir())?;
             let mut session = Session::start(dev.clone())?;
-            work(&mut TikTok::new(&mut session, &dev, &self.app, say))
+            work(&mut TikTok::new(&mut session, &dev, &self.app, say).with_cancel(cancel.clone()))
         })();
         if stay {
             rest_here(&dev, &restore);
@@ -547,7 +604,7 @@ impl Hive {
         stay: bool,
         say: &mut dyn FnMut(&str),
     ) -> Result<ProfileSeen, Error> {
-        self.on_account_phone(account, only, stay, say, |tt| {
+        self.on_account_phone(account, only, stay, &Cancel::new(), say, |tt| {
             tt.open_edit_profile(account)?;
             tt.read_edit_profile()
         })
@@ -587,7 +644,7 @@ impl Hive {
             photo: photo.is_some(),
             draft,
         };
-        self.on_account_phone(account, only, false, say, |tt| {
+        self.on_account_phone(account, only, false, &Cancel::new(), say, |tt| {
             tt.open_edit_profile(account)?;
             let pushed = match photo {
                 Some(photo) => {
@@ -619,7 +676,7 @@ impl Hive {
         draft: bool,
         say: &mut dyn FnMut(&str),
     ) -> Result<PostChange, Error> {
-        self.on_account_phone(account, only, false, say, |tt| {
+        self.on_account_phone(account, only, false, &Cancel::new(), say, |tt| {
             tt.change_post(account, which, action, draft)
         })
     }
@@ -634,7 +691,7 @@ impl Hive {
         draft: bool,
         say: &mut dyn FnMut(&str),
     ) -> Result<Vec<PostChange>, Error> {
-        self.on_account_phone(account, only, false, say, |tt| {
+        self.on_account_phone(account, only, false, &Cancel::new(), say, |tt| {
             let mut done: Vec<PostChange> = Vec::new();
             loop {
                 let r = match tt.change_post(

@@ -7,8 +7,10 @@ screen, and TikTok's app driven step by step like a person would.
 ## Layout
 
 - `crates/core` (`hive-core`): what a phone, an account and a post are, phone status parsing,
-  which phone posts for which account (`route.rs`), and the two ports: `Device` (a shell on one
-  phone) and `Ui` (a live UI session). No IO, no adb, no HTTP: everything here is unit-tested.
+  which phone posts for which account (`route.rs`), whether a phone looks like it is in an
+  account's country (`region.rs`), a new account's warm-up (`warmup.rs`), and the two ports:
+  `Device` (a shell on one phone) and `Ui` (a live UI session). No IO, no adb, no HTTP:
+  everything here is unit-tested.
 - `crates/adb` (`hive-adb`): the `adb` program. Phone list and status (one `adb shell` per
   phone, `STATUS_SCRIPT`), waking and opening a phone (`session.rs`), pushing files into the
   gallery and deleting them (`gallery.rs`).
@@ -25,7 +27,8 @@ screen, and TikTok's app driven step by step like a person would.
   a clip (`render.rs`), and the pipeline (`studio.rs`). `tests/pipeline.rs` runs it against a
   made-up video and a pretend LLM server (skipped without ffmpeg).
 - `hive/` (the `hive` binary): the CLI (`main.rs`), one post end to end on the right phone with
-  per-phone locks (`engine.rs`), the queue (`queue.rs`), `hive serve`'s API, scheduler and
+  per-phone locks (`engine.rs`), new accounts' country check and warm-up on top of it
+  (`warm.rs`), the queue (`queue.rs`), `hive serve`'s API, scheduler and
   dashboard (`serve.rs`, `dashboard.html`), `hive mcp` (`mcp.rs`), and `hive clips` with its
   MCP tools (`clips.rs`, `studio` feature only).
 - `assets/`: README images, rendered at 2× (2720 px wide) in the palette of `DESIGN.md`.
@@ -51,6 +54,9 @@ Crates depend inwards only: `core` ← `adb` ← `uia2`, `core` ← `tiktok`, an
   `dumpsys window` is megabytes.
 - Human pace: taps go through `TikTok::tap`/`tap_at`, which pause at random within
   `[pauses]`. Don't add taps that skip it.
+- A new account's warm-up scrolls and likes, nothing more: hive never comments, searches or
+  follows for an account (a made-up comment is what gets one taken for a bot). Those stay a
+  person's, and `hive account` says what is left to do by hand.
 - Errors and messages: plain English, say what happened and what to do
   ("allow USB debugging on the phone's screen"), no stack traces in user output.
 - `unsafe` is forbidden (workspace lint). Prefer the standard library; ask before adding a

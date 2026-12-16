@@ -218,6 +218,25 @@ visibility_names = ["Everyone", "Friends", "Only you"]
 confirm_asks = 'new UiSelector().textMatches("(?is).*(everyone|public|tout le monde).*[?].*")'
 confirm = 'new UiSelector().textMatches("(?i)(confirm|confirmer|post now|continue)")'
 
+[feed]
+# Home, at the bottom, opens the feeds; "For You" at the top is the one a new account scrolls
+# (its word isn't clickable: hive taps where it is).
+home_tab = 'new UiSelector().description("Home")'
+for_you = 'new UiSelector().className("android.widget.TextView").text("For You")'
+# A video of the feed: its Like button says the video's likes ("Like video. 9 likes"). Hive
+# likes with a double tap on the video, which never takes a like back as the button would.
+video = 'new UiSelector().descriptionStartsWith("Like video.")'
+# What isn't an ordinary video, swiped past after a glance and never liked: a LIVE, an ad.
+skip = 'new UiSelector().textMatches("(?i)(live|live now|tap to watch live|sponsored|ad|learn more|shop now)")'
+# Where a like's double tap lands, as parts of the screen: left of the buttons, above the words.
+like_spot = [0.42, 0.42]
+# How long a video is watched, in milliseconds, at random: most a few seconds, some longer.
+watch = [3000, 12000]
+long_watch = [15000, 40000]
+long_share = 0.2
+# A LIVE or an ad: a glance, then the next one.
+glance = [800, 2000]
+
 [obstacles]
 # Popups that cover the screen, closed with the button that changes nothing (exact words only:
 # never "Discard", never a close cross, which on the editor throws the post away).

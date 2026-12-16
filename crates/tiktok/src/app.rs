@@ -181,6 +181,22 @@ pub struct PostScreen {
     pub confirm: String,
 }
 
+/// The "For You" feed a new account scrolls while it warms up.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Feed {
+    pub home_tab: String,
+    pub for_you: String,
+    pub video: String,
+    pub skip: String,
+    pub like_spot: [f64; 2],
+    /// Milliseconds a video is watched, at random: most within `watch`, a share
+    /// (`long_share`) within `long_watch`.
+    pub watch: [u64; 2],
+    pub long_watch: [u64; 2],
+    pub long_share: f64,
+    pub glance: [u64; 2],
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Timeouts {
     pub launch: f64,
@@ -227,6 +243,7 @@ pub struct App {
     pub picker: Picker,
     pub editor: Editor,
     pub post_screen: PostScreen,
+    pub feed: Feed,
     pub obstacles: Obstacles,
     pub timeouts: Timeouts,
     pub pauses: Pauses,

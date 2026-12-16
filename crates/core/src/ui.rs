@@ -77,6 +77,8 @@ pub trait Ui {
     /// Replace what a text box holds with `text`.
     fn set_text(&mut self, el: &ElementId, text: &str) -> Result<()>;
     fn tap(&mut self, x: i32, y: i32) -> Result<()>;
+    /// Two quick taps at one point: on a video, TikTok's like (that never takes one back).
+    fn double_tap(&mut self, x: i32, y: i32) -> Result<()>;
     /// Two fingers closing over `area`, by `percent` of its size (to make something smaller).
     fn pinch(&mut self, area: Rect, percent: f64) -> Result<()>;
     /// A finger held down at one point for `ms` (TikTok's menus on a long press).

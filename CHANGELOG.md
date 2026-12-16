@@ -3,6 +3,19 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.24.0 (2026-12-16)
+
+- New accounts for an audience abroad. `hive account @page --new --country US` records the
+  day it was made and its country. Before TikTok opens on it, its phone is checked (a VPN or
+  proxy on, no SIM, location off, a time zone of that country); `hive region` shows what is
+  missing. A phone that doesn't pass keeps TikTok closed, so the account isn't placed at home.
+- Its warm-up: `hive warmup @page` scrolls For You like a person (watching, a few likes with a
+  double tap, LIVEs and ads swiped past), and `hive serve` does it once a day until day 30.
+  No video before day 4, then one a day the first week, two the second, six hours apart, with
+  ten minutes of scrolling before and after each. A video that comes too soon waits. Hive never
+  comments, searches or follows: `hive account` says what is left to do by hand.
+- API: `GET` and `POST /api/accounts/{account}/warmup`.
+
 ## 0.23.0 (2026-12-16)
 
 - Smaller words on the video, so the faces and the action stay visible: the first line of

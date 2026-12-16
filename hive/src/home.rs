@@ -26,6 +26,14 @@ pub struct AccountConfig {
     /// The phone that posts for this account; any phone holding it when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phone: Option<Serial>,
+    /// The country its audience is in ("US"): its phone must look like it is there (a VPN on,
+    /// no SIM, that country's time zone) before TikTok opens on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// The day the account was made: from then on it warms up (`hive_core::warmup`), scrolled
+    /// every day and held to a few videos.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub born: Option<jiff::civil::Date>,
 }
 
 fn default_address() -> String {
@@ -93,6 +101,14 @@ impl Home {
     }
     pub fn queue_file(&self) -> PathBuf {
         self.data_dir.join("queue.json")
+    }
+    /// When each account's videos went up (the last weeks'), for the warm-up's limits.
+    pub fn posted_file(&self) -> PathBuf {
+        self.data_dir.join("posted.json")
+    }
+    /// The day each account was last scrolled for its warm-up.
+    pub fn warmed_file(&self) -> PathBuf {
+        self.data_dir.join("warmed.json")
     }
     pub fn locks_dir(&self) -> PathBuf {
         self.data_dir.join("locks")

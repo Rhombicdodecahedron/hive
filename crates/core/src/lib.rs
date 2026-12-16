@@ -8,8 +8,10 @@ mod handle;
 mod memory;
 mod phone;
 mod post;
+mod region;
 mod route;
 mod ui;
+pub mod warmup;
 
 pub use cancel::Cancel;
 pub use error::{Error, Result};
@@ -20,5 +22,6 @@ pub use phone::{
     parse_devices, parse_lock, parse_status,
 };
 pub use post::{Media, Post, PostReport, Visibility};
+pub use region::{COUNTRIES, Country, Looks, REGION_SCRIPT, Verdict, country, judge, parse_looks};
 pub use route::{Choice, choose_phones};
 pub use ui::{Device, Direction, ElementId, Rect, Selector, Ui, keycode};

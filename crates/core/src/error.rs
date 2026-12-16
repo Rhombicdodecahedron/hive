@@ -27,6 +27,9 @@ pub enum Error {
     App(String),
     #[error("{0}")]
     Invalid(String),
+    /// Not now, later: a new account's warm-up holds its next video back.
+    #[error("{0}")]
+    Held(String),
     #[error("cancelled before Post was tapped: nothing was posted")]
     Cancelled,
     #[error(transparent)]
@@ -39,7 +42,10 @@ impl Error {
     pub fn is_waiting(&self) -> bool {
         matches!(
             self,
-            Error::PhoneGone(_) | Error::PhoneBlocked { .. } | Error::NoPhone { .. }
+            Error::PhoneGone(_)
+                | Error::PhoneBlocked { .. }
+                | Error::NoPhone { .. }
+                | Error::Held(_)
         )
     }
 }
