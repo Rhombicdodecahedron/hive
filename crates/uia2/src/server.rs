@@ -231,6 +231,18 @@ impl Ui for Session {
         .map(drop)
     }
 
+    fn pinch(&mut self, area: Rect, percent: f64) -> Result<()> {
+        self.post(
+            "/appium/gestures/pinch_close",
+            json!({
+                "area": {"left": area.x, "top": area.y, "width": area.width, "height": area.height},
+                "percent": percent,
+                "speed": 600,
+            }),
+        )
+        .map(drop)
+    }
+
     fn all_windows(&mut self, on: bool) -> Result<()> {
         self.post(
             "/appium/settings",

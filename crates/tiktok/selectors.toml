@@ -172,9 +172,19 @@ text_box = 'new UiSelector().className("android.widget.EditText")'
 text_style = 'new UiSelector().description("Text").clickable(false)'
 text_style_spots = [[0.3, 0.53], [0.7, 0.53]]
 text_done = 'new UiSelector().text("Done")'
-# Then the words are dragged up, their top this far down the screen: below the band TikTok's
-# own buttons cover at the top, out of the middle of the video.
+# The look wanted, as taps past the white box (the one hive can see on the button): 0 the white
+# box, 1 a see-through dark box, 2 an outline, 3 plain words.
+text_look = 1
+# The first line (the hook) and the lines under it (a note: who made it) go on as two blocks:
+# each typed in lines of at most so many characters, made smaller by a pinch (that share of its
+# size taken off), then dragged up, the hook's top this far down the screen (below the band
+# TikTok's buttons cover), the note just under it.
+text_line = 24
+text_shrink = 0.3
+note_line = 34
+note_shrink = 0.5
 text_at = 0.17
+text_gap = 16
 # The sounds sheet's tabs; its search is the unlabelled icon right of the last one.
 sound_tab = 'new UiSelector().text("Recent")'
 icon_button = 'new UiSelector().className("android.widget.ImageView").clickable(true)'

@@ -2349,80 +2349,137 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     /// The words on the video with TikTok's Text tool, in the white box look. Anything that
     /// doesn't go is a problem: the post isn't posted without its words.
     fn text_step(&mut self, report: &mut PostReport, words: &str) -> Result<()> {
-        let (t, e) = (self.app.timeouts.clone(), self.app.editor.clone());
-        let Some(tool) = self.find1(&e.text_tool, t.field)? else {
-            report
-                .problems
-                .push("the editor's Text tool wasn't there: add the text yourself".into());
-            return Ok(());
-        };
-        (self.say)("putting the text on the video");
-        self.tap(&tool)?;
-        let Some(field) = self.find1(&e.text_box, t.field)? else {
-            report
-                .problems
-                .push("the Text tool's box didn't open: add the text yourself".into());
-            return Ok(());
-        };
-        let words = wrapped(words.trim(), TEXT_LINE);
-        self.ui.set_text(&field, &words)?;
-        if !self.white_box_look()? {
-            report.notes.push(
-                "the text's white box look couldn't be told on the phone: it has the last look used"
-                    .into(),
-            );
-        }
-        let Some(done) = self.find1(&e.text_done, t.field)? else {
-            report
-                .problems
-                .push("no Done for the text: finish it yourself".into());
-            return Ok(());
-        };
-        self.tap(&done)?;
-        // back on the editor with the words on the video
-        let first = words
-            .trim()
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
-        let words_on = Selector::XPath(format!(
-            "//*[starts-with(@text, {})]",
-            xpath_literal(&first)
-        ));
-        let shown = self.find(std::slice::from_ref(&words_on), t.field)?;
-        let (Some(el), Some(_)) = (shown, self.find1(&e.next, t.field)?) else {
-            report
-                .problems
-                .push("the text didn't show on the video after Done: check the editor".into());
-            return Ok(());
-        };
-        // TikTok drops the words in the middle, over what the video shows: up near the top,
-        // under the part TikTok's own buttons cover
-        let r = self.ui.rect(&el)?;
-        let (cx, cy) = r.center();
+        let e = self.app.editor.clone();
+        // the first line is the hook, the lines under it a smaller note (who made it)
+        let mut lines = words.trim().lines();
+        let head = lines.next().unwrap_or_default().trim().to_owned();
+        let rest: Vec<&str> = lines.map(str::trim).filter(|l| !l.is_empty()).collect();
         let (_, h) = self.ui.screen_size()?;
-        let to = (f64::from(h) * e.text_at) as i32 + r.height / 2;
-        if cy > to {
-            self.pause();
-            self.ui.drag((cx, cy), (cx, to), 700)?;
-            thread::sleep(Duration::from_millis(800));
-            let moved = match self.find(std::slice::from_ref(&words_on), t.field)? {
-                Some(el) => self.ui.rect(&el)?.center().1 < cy - r.height / 2,
-                None => false,
-            };
-            if !moved {
-                report
-                    .problems
-                    .push("the text stayed in the middle of the video: drag it up yourself".into());
-                return Ok(());
+        (self.say)("putting the text on the video");
+        let mut top = (f64::from(h) * e.text_at) as i32;
+        let blocks = [
+            (head, e.text_line, e.text_shrink),
+            (rest.join(" "), e.note_line, e.note_shrink),
+        ];
+        for (words, line, shrink) in blocks {
+            if words.is_empty() {
+                continue;
+            }
+            match self.place_words(&words, line, shrink, top)? {
+                Ok(r) => top = r.bottom() + e.text_gap,
+                Err(problem) => {
+                    report.problems.push(problem);
+                    return Ok(());
+                }
             }
         }
         report
             .notes
             .push("text put on the video, near the top".into());
         Ok(())
+    }
+
+    /// One block of words on the video: typed in the Text tool, in the chosen look, made
+    /// smaller by a pinch (`shrink` of its size taken off), then dragged so its top is at `top`
+    /// (TikTok drops it in the middle, over what the video shows). Where it ended up, or the
+    /// problem.
+    fn place_words(
+        &mut self,
+        words: &str,
+        line: usize,
+        shrink: f64,
+        top: i32,
+    ) -> Result<std::result::Result<Rect, String>> {
+        let (t, e) = (self.app.timeouts.clone(), self.app.editor.clone());
+        let Some(tool) = self.find1(&e.text_tool, t.field)? else {
+            return Ok(Err(
+                "the editor's Text tool wasn't there: add the text yourself".into(),
+            ));
+        };
+        self.tap(&tool)?;
+        let Some(field) = self.find1(&e.text_box, t.field)? else {
+            return Ok(Err(
+                "the Text tool's box didn't open: add the text yourself".into(),
+            ));
+        };
+        let words = wrapped(words, line);
+        self.ui.set_text(&field, &words)?;
+        if self.white_box_look()? {
+            // the look wanted is that many taps past the white box, the one that can be seen
+            if let Some(button) = self.find1(&e.text_style, t.field)? {
+                for _ in 0..e.text_look {
+                    self.tap(&button)?;
+                    thread::sleep(Duration::from_millis(600));
+                }
+            }
+        }
+        let Some(done) = self.find1(&e.text_done, t.field)? else {
+            return Ok(Err("no Done for the text: finish it yourself".into()));
+        };
+        self.tap(&done)?;
+        let first = words.lines().next().unwrap_or_default().trim().to_owned();
+        let words_on = Selector::XPath(format!(
+            "//*[starts-with(@text, {})]",
+            xpath_literal(&first)
+        ));
+        let (Some(mut r), Some(_)) = (
+            self.rect_of(&words_on, t.field)?,
+            self.find1(&e.next, t.field)?,
+        ) else {
+            return Ok(Err(
+                "the text didn't show on the video after Done: check the editor".into(),
+            ));
+        };
+        if shrink > 0.0 {
+            self.pause();
+            // fingers near the screen's edge land on the tools column and TikTok ignores the
+            // pinch: keep them on the middle of the words, the scale only depends on the ratio
+            let (w, _) = self.ui.screen_size()?;
+            let width = r.width.min(w / 2);
+            let area = Rect {
+                x: r.center().0 - width / 2,
+                width,
+                ..r
+            };
+            self.ui.pinch(area, shrink)?;
+            thread::sleep(Duration::from_millis(800));
+            if let Some(after) = self.rect_of(&words_on, t.field)? {
+                r = after;
+            }
+        }
+        let (cx, cy) = r.center();
+        let to = top + r.height / 2;
+        if (cy - to).abs() > r.height / 4 {
+            self.pause();
+            self.ui.drag((cx, cy), (cx, to), 700)?;
+            thread::sleep(Duration::from_millis(800));
+            match self.rect_of(&words_on, t.field)? {
+                Some(after) if (after.center().1 - to).abs() <= r.height / 2 => r = after,
+                _ => {
+                    return Ok(Err(
+                        "the text stayed in the middle of the video: drag it up yourself".into(),
+                    ));
+                }
+            }
+        }
+        Ok(Ok(r))
+    }
+
+    /// Where what `selector` finds is, read again when the editor redraws it between the find
+    /// and the read (after a pinch or a drag it does, more than once).
+    fn rect_of(&mut self, selector: &Selector, timeout: f64) -> Result<Option<Rect>> {
+        let mut last = None;
+        for _ in 0..REDRAWS {
+            let Some(el) = self.find(std::slice::from_ref(selector), timeout)? else {
+                return Ok(None);
+            };
+            match self.ui.rect(&el) {
+                Ok(r) => return Ok(Some(r)),
+                Err(e) => last = Some(e),
+            }
+            thread::sleep(POLL);
+        }
+        Err(last.unwrap_or_else(|| Error::App("the editor didn't settle".into())))
     }
 
     /// Turn the style button until the white box look is on (four looks, kept from last time).
@@ -2686,10 +2743,6 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
 
 /// The "@handle" of the Profile tab's label. TikTok draws icons inside the label (read as
 /// U+FFFC, the object replacement character), so only what can be part of a handle is kept.
-/// Characters a line of words on the video holds: TikTok wraps at nearly the whole width, into
-/// the right side its buttons cover once posted; shorter lines stay in the middle.
-const TEXT_LINE: usize = 20;
-
 /// `text` with each of its lines broken between words to at most `max` characters.
 fn wrapped(text: &str, max: usize) -> String {
     let mut out: Vec<String> = Vec::new();

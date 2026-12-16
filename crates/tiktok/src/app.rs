@@ -153,7 +153,13 @@ pub struct Editor {
     pub text_style: String,
     pub text_style_spots: Vec<(f64, f64)>,
     pub text_done: String,
+    pub text_look: u32,
+    pub text_line: usize,
+    pub text_shrink: f64,
+    pub note_line: usize,
+    pub note_shrink: f64,
     pub text_at: f64,
+    pub text_gap: i32,
 }
 
 fn sound_remove() -> String {

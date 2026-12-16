@@ -3,6 +3,12 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.23.0 (2026-12-16)
+
+- Smaller words on the video, so the faces and the action stay visible: the first line of
+  `--text` is the hook, made smaller with a pinch and put near the top; the lines under it
+  are a note, smaller still, just below. Both in the see-through look, without the white box.
+
 ## 0.22.1 (2026-12-16)
 
 - The words on the video go up near the top, where they hide nothing of it, instead of the

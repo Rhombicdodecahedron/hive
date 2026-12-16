@@ -163,10 +163,9 @@ struct FakeTikTok {
     text_open: bool,
     text_typed: String,
     look: Rc<Cell<u8>>,
-    overlay: Option<String>,
+    /// The blocks of words on the video, where they sit: TikTok drops each in the middle.
+    overlays: Vec<(String, Rect)>,
     no_text_tool: bool,
-    /// Where the words sit on the video: TikTok drops them in the middle.
-    overlay_y: i32,
 }
 
 impl FakeTikTok {
@@ -240,9 +239,8 @@ impl FakeTikTok {
             text_open: false,
             text_typed: String::new(),
             look: Rc::new(Cell::new(1)),
-            overlay: None,
+            overlays: vec![],
             no_text_tool: false,
-            overlay_y: 1100,
         }
     }
 
@@ -321,12 +319,17 @@ impl Ui for FakeTikTok {
         use Screen::*;
         let s = match selector {
             Selector::XPath(x) if x.contains("starts-with(@text") => {
-                let shown = self.screen == Screen::Editor
-                    && !self.text_open
-                    && self.overlay.as_ref().is_some_and(|o| {
+                if self.screen != Screen::Editor || self.text_open {
+                    return Ok(vec![]);
+                }
+                return Ok(self
+                    .overlays
+                    .iter()
+                    .position(|(o, _)| {
                         x.contains(&format!("'{}'", o.lines().next().unwrap_or_default()))
-                    });
-                return Ok(if shown { ids(&["overlay"]) } else { vec![] });
+                    })
+                    .map(|i| vec![ElementId(format!("overlay:{i}"))])
+                    .unwrap_or_default());
             }
             Selector::XPath(x) if x.contains("Make private") => {
                 return Ok(
@@ -693,12 +696,7 @@ impl Ui for FakeTikTok {
                 height: 108,
             },
             "tile_picture" => Self::cell(3),
-            "overlay" => Rect {
-                x: 200,
-                y: self.overlay_y,
-                width: 680,
-                height: 200,
-            },
+            c if c.starts_with("overlay:") => self.overlays[c[8..].parse::<usize>().unwrap()].1,
             "text_style" => Rect {
                 x: 540,
                 y: 180,
@@ -750,7 +748,16 @@ impl Ui for FakeTikTok {
             }
             "text_style" => self.look.set((self.look.get() + 1) % 4),
             "text_done" => {
-                self.overlay = Some(self.text_typed.clone());
+                let lines = self.text_typed.lines().count().max(1) as i32;
+                self.overlays.push((
+                    self.text_typed.clone(),
+                    Rect {
+                        x: 100,
+                        y: 1000,
+                        width: 880,
+                        height: 100 * lines,
+                    },
+                ));
                 self.text_open = false;
             }
             "editor_close" => panic!("the editor's own close leaves the post"),
@@ -963,6 +970,24 @@ impl Ui for FakeTikTok {
         Ok(())
     }
 
+    fn pinch(&mut self, area: Rect, percent: f64) -> Result<()> {
+        // like TikTok: fingers that start on the tools column at the right do nothing
+        if area.x + area.width > 1080 - 160 {
+            return Ok(());
+        }
+        let (ax, ay) = area.center();
+        let under =
+            |r: &Rect| (r.x..r.x + r.width).contains(&ax) && (r.y..r.y + r.height).contains(&ay);
+        if let Some((_, r)) = self.overlays.iter_mut().find(|(_, r)| under(r)) {
+            let (cx, cy) = r.center();
+            r.width = (f64::from(r.width) * (1.0 - percent)) as i32;
+            r.height = (f64::from(r.height) * (1.0 - percent)) as i32;
+            r.x = cx - r.width / 2;
+            r.y = cy - r.height / 2;
+        }
+        Ok(())
+    }
+
     fn all_windows(&mut self, on: bool) -> Result<()> {
         self.all_windows = on;
         Ok(())
@@ -980,10 +1005,12 @@ impl Ui for FakeTikTok {
 
     fn drag(&mut self, from: (i32, i32), to: (i32, i32), _: u32) -> Result<()> {
         if self.screen == Screen::Editor
-            && self.overlay.is_some()
-            && (from.1 - self.overlay_y - 100).abs() < 150
+            && let Some((_, r)) = self.overlays.iter_mut().rev().find(|(_, r)| {
+                r.x <= from.0 && from.0 <= r.right() && r.y <= from.1 && from.1 <= r.bottom()
+            })
         {
-            self.overlay_y = to.1 - 100;
+            r.y += to.1 - from.1;
+            r.x += to.0 - from.0;
         }
         if self.share_sheet {
             self.drags += 1;
@@ -2073,7 +2100,7 @@ fn the_newest_video_goes_private_from_the_grids_long_press_menu() {
 }
 
 #[test]
-fn the_words_go_on_the_video_in_the_white_box_look_before_post() {
+fn the_hook_and_its_note_go_on_small_near_the_top_before_post() {
     let app = quick_app();
     let mut ui = FakeTikTok::new("nosecond.date", &["nosecond.date"]);
     let mut dev = device();
@@ -2085,16 +2112,30 @@ fn the_words_go_on_the_video_in_the_white_box_look_before_post() {
         .publish(&p)
         .unwrap();
     assert!(report.posted && report.problems.is_empty(), "{report:?}");
+    let [(hook, h), (note, n)] = &ui.overlays[..] else {
+        panic!("two blocks: {:?}", ui.overlays)
+    };
     assert_eq!(
-        ui.overlay.as_deref(),
-        Some("Modeling in Roblox\nis hard 😞\n(so i use claude +\nforgegui mcp)"),
-        "short lines, clear of the buttons on the right"
+        hook, "Modeling in Roblox is\nhard 😞",
+        "the hook in short lines"
     );
-    assert_eq!(ui.look.get(), 3, "turned to the white box look");
+    assert_eq!(
+        note, "(so i use claude + forgegui mcp)",
+        "the note on its own"
+    );
     assert!(
-        ui.overlay_y < 500,
-        "dragged up out of the middle: {}",
-        ui.overlay_y
+        h.width < 880 && n.width < h.width,
+        "made smaller, the note more"
+    );
+    assert!((h.y - 408).abs() < 20, "the hook's top near the top: {h:?}");
+    assert!(
+        n.y > h.bottom() && n.y < h.bottom() + 60,
+        "the note just under: {n:?}"
+    );
+    assert_eq!(
+        ui.look.get(),
+        0,
+        "one look past the white box: the see-through one"
     );
 }
 

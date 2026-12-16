@@ -74,8 +74,9 @@ hive check          # opens TikTok and reads the account it's on
 scroll them: views, likes, comments, shares and saves of each, with the start of its caption.
 
 `--text "One prompt.\n(claude + forgegui mcp)"` on `hive post` puts words on the video with
-TikTok's own Text tool (white box, short lines), for campaigns that ask for text added in the
-app rather than in the edit.
+TikTok's own Text tool, for campaigns that ask for text added in the app rather than in the
+edit: the first line small near the top, the lines under it smaller just below, see-through so
+the video still shows.
 
 `hive profile @yourpage --bio "Clips every day" --photo face.jpg` changes the account's bio
 and profile photo from TikTok's "Edit profile" (the photo is never posted to the Story);
