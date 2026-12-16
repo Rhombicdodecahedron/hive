@@ -1586,11 +1586,10 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 .push("no Delete in the video's Share sheet: delete it yourself".into());
             return Ok(());
         }
-        // Delete asks first: only that question's Delete deletes
+        // Delete opens its own sheet first: only its Delete deletes
         if self.find1(&o.delete_asks, t.field)?.is_none() {
             report.problems.push(
-                "TikTok didn't ask to confirm the delete: nothing was deleted, look at the phone"
-                    .into(),
+                "TikTok's Delete sheet didn't open: nothing was deleted, look at the phone".into(),
             );
             self.back()?;
             return Ok(());
@@ -1601,9 +1600,9 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             &o.delete_confirm
         };
         let Some(b) = self.find1(button, t.field)? else {
-            report
-                .problems
-                .push("no button to answer the delete question: look at the phone".into());
+            report.problems.push(
+                "no Delete in TikTok's Delete sheet: nothing was deleted, look at the phone".into(),
+            );
             return Ok(());
         };
         if !draft {
@@ -1613,13 +1612,13 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         if draft {
             report
                 .notes
-                .push("draft: Delete asked to confirm, answered Cancel".into());
+                .push("draft: TikTok's Delete sheet opened, then closed".into());
             return Ok(());
         }
         if !self.gone(&o.delete_asks, t.posted)? {
             report
                 .problems
-                .push("the delete question stayed after Delete: look at the phone".into());
+                .push("TikTok's Delete sheet stayed after Delete: look at the phone".into());
             return Ok(());
         }
         report.notes.push("deleted".into());
@@ -2388,20 +2387,41 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             .unwrap_or_default()
             .trim()
             .to_owned();
-        let shown = self.find(
-            &[Selector::XPath(format!(
-                "//*[starts-with(@text, {})]",
-                xpath_literal(&first)
-            ))],
-            t.field,
-        )?;
-        if shown.is_none() || self.find1(&e.next, t.field)?.is_none() {
+        let words_on = Selector::XPath(format!(
+            "//*[starts-with(@text, {})]",
+            xpath_literal(&first)
+        ));
+        let shown = self.find(std::slice::from_ref(&words_on), t.field)?;
+        let (Some(el), Some(_)) = (shown, self.find1(&e.next, t.field)?) else {
             report
                 .problems
                 .push("the text didn't show on the video after Done: check the editor".into());
             return Ok(());
+        };
+        // TikTok drops the words in the middle, over what the video shows: up near the top,
+        // under the part TikTok's own buttons cover
+        let r = self.ui.rect(&el)?;
+        let (cx, cy) = r.center();
+        let (_, h) = self.ui.screen_size()?;
+        let to = (f64::from(h) * e.text_at) as i32 + r.height / 2;
+        if cy > to {
+            self.pause();
+            self.ui.drag((cx, cy), (cx, to), 700)?;
+            thread::sleep(Duration::from_millis(800));
+            let moved = match self.find(std::slice::from_ref(&words_on), t.field)? {
+                Some(el) => self.ui.rect(&el)?.center().1 < cy - r.height / 2,
+                None => false,
+            };
+            if !moved {
+                report
+                    .problems
+                    .push("the text stayed in the middle of the video: drag it up yourself".into());
+                return Ok(());
+            }
         }
-        report.notes.push("text put on the video".into());
+        report
+            .notes
+            .push("text put on the video, near the top".into());
         Ok(())
     }
 

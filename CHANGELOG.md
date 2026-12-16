@@ -3,6 +3,13 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.22.1 (2026-12-16)
+
+- The words on the video go up near the top, where they hide nothing of it, instead of the
+  middle where TikTok drops them.
+- `hive video --delete` goes through TikTok's real Delete sheet ("Restore post within 30
+  days"), checked on a phone.
+
 ## 0.22.0 (2026-12-16)
 
 - Words on the video, put with TikTok's own Text tool in its white box look (`hive post

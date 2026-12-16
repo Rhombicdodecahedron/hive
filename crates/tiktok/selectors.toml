@@ -129,10 +129,12 @@ sheet_close = 'new UiSelector().description("Close")'
 # window of its own, which a UiSelector doesn't search: this one is an XPath.
 long_press_ms = 1500
 make_private = "//*[@text='Make private']"
-# Delete asks first; its Delete deletes, Cancel leaves the video as it was.
-delete_asks = 'new UiSelector().textMatches("(?is).*delete.*[?].*")'
-delete_confirm = 'new UiSelector().text("Delete")'
-delete_cancel = 'new UiSelector().text("Cancel")'
+# Delete opens its own sheet first: "Delete and re-edit", then "Delete" in red over "Restore
+# post within 30 days…". Only that red Delete deletes (the sheet's title says "Delete" too, but
+# it is focusable); its Close leaves the video as it was.
+delete_asks = 'new UiSelector().textStartsWith("Restore post within")'
+delete_confirm = 'new UiSelector().text("Delete").focusable(false)'
+delete_cancel = 'new UiSelector().description("Close")'
 
 [picker]
 create = 'new UiSelector().description("Create")'
@@ -170,6 +172,9 @@ text_box = 'new UiSelector().className("android.widget.EditText")'
 text_style = 'new UiSelector().description("Text").clickable(false)'
 text_style_spots = [[0.3, 0.53], [0.7, 0.53]]
 text_done = 'new UiSelector().text("Done")'
+# Then the words are dragged up, their top this far down the screen: below the band TikTok's
+# own buttons cover at the top, out of the middle of the video.
+text_at = 0.17
 # The sounds sheet's tabs; its search is the unlabelled icon right of the last one.
 sound_tab = 'new UiSelector().text("Recent")'
 icon_button = 'new UiSelector().className("android.widget.ImageView").clickable(true)'

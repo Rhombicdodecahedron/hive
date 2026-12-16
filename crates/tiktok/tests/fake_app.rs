@@ -165,6 +165,8 @@ struct FakeTikTok {
     look: Rc<Cell<u8>>,
     overlay: Option<String>,
     no_text_tool: bool,
+    /// Where the words sit on the video: TikTok drops them in the middle.
+    overlay_y: i32,
 }
 
 impl FakeTikTok {
@@ -240,6 +242,7 @@ impl FakeTikTok {
             look: Rc::new(Cell::new(1)),
             overlay: None,
             no_text_tool: false,
+            overlay_y: 1100,
         }
     }
 
@@ -361,11 +364,11 @@ impl Ui for FakeTikTok {
             });
         }
         if self.delete_dialog {
-            return Ok(if s.contains("delete.*[?]") {
+            return Ok(if s.contains("Restore post within") {
                 ids(&["del_q"])
-            } else if s.contains("text(\"Delete\")") {
+            } else if s.contains("text(\"Delete\").focusable(false)") {
                 ids(&["del_yes"])
-            } else if s.contains("text(\"Cancel\")") {
+            } else if s.contains("description(\"Close\")") {
                 ids(&["del_no"])
             } else {
                 vec![]
@@ -587,7 +590,7 @@ impl Ui for FakeTikTok {
             "name_row" => "Name".into(),
             "name_val" => self.name.clone(),
             "locked" => "Your username can be changed once every 30 days. You can change it again after December 29, 2026.".into(),
-            "del_q" => "Are you sure you want to delete this post?".into(),
+            "del_q" => "Restore post within 30 days from Manage posts in Settings.".into(),
             "bio_row" => "Bio".into(),
             "bio_val" if self.stale_bio.as_ref().is_some_and(|(_, n)| *n > 0) => {
                 let (old, n) = self.stale_bio.as_mut().unwrap();
@@ -690,6 +693,12 @@ impl Ui for FakeTikTok {
                 height: 108,
             },
             "tile_picture" => Self::cell(3),
+            "overlay" => Rect {
+                x: 200,
+                y: self.overlay_y,
+                width: 680,
+                height: 200,
+            },
             "text_style" => Rect {
                 x: 540,
                 y: 180,
@@ -970,6 +979,12 @@ impl Ui for FakeTikTok {
     }
 
     fn drag(&mut self, from: (i32, i32), to: (i32, i32), _: u32) -> Result<()> {
+        if self.screen == Screen::Editor
+            && self.overlay.is_some()
+            && (from.1 - self.overlay_y - 100).abs() < 150
+        {
+            self.overlay_y = to.1 - 100;
+        }
         if self.share_sheet {
             self.drags += 1;
             self.row_offset = if from.0 > to.0 {
@@ -2076,6 +2091,11 @@ fn the_words_go_on_the_video_in_the_white_box_look_before_post() {
         "short lines, clear of the buttons on the right"
     );
     assert_eq!(ui.look.get(), 3, "turned to the white box look");
+    assert!(
+        ui.overlay_y < 500,
+        "dragged up out of the middle: {}",
+        ui.overlay_y
+    );
 }
 
 #[test]
