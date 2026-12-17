@@ -3,6 +3,11 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.25.1 (2026-12-17)
+
+- With the conductor, each moment keeps the number the scouts gave it through every step in
+  `events.jsonl`, so a page can follow it from proposal to clip.
+
 ## 0.25.0 (2026-12-17)
 
 - Studio: three scouts read the video at the same time, each from its own angle (surprises

@@ -859,4 +859,9 @@ fn three_scouts_read_at_once_and_the_conductor_chooses() {
         "in the conductor's order, without what it left out"
     );
     assert!(chosen[0].why.contains("le plus fort") || chosen[0].why.contains("bon début"));
+    assert_eq!(
+        chosen.iter().map(|m| m.id).collect::<Vec<_>>(),
+        [3, 1],
+        "each keeps the number it had in the conductor's list"
+    );
 }

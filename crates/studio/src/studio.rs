@@ -635,7 +635,22 @@ impl Studio {
                 message: "no scout came back with usable moments".into(),
             });
         }
-        let found = if angles.len() > 1 && found.len() > 1 {
+        let conducted = angles.len() > 1 && found.len() > 1;
+        let found = if conducted {
+            // numbered once, as the scouts proposed them: every later step of a moment, the
+            // conductor's included, carries the same number
+            let agent = self.agent();
+            let mut found = found;
+            for (i, (m, scout)) in found.iter_mut().enumerate() {
+                m.id = i as u32 + 1;
+                self.events.moment(
+                    "proposed",
+                    by::SEARCHER,
+                    &agent,
+                    m,
+                    serde_json::json!({"why": m.why, "scout": scout}),
+                );
+            }
             self.conduct(llm.as_ref(), &title, opts, found, say)
         } else {
             let mut found: Vec<Moment> = found.into_iter().map(|(m, _)| m).collect();
@@ -654,16 +669,18 @@ impl Studio {
         } else {
             opts.count * 2
         });
-        let agent = self.agent();
-        for (i, m) in out.iter_mut().enumerate() {
-            m.id = i as u32 + 1;
-            self.events.moment(
-                "proposed",
-                by::SEARCHER,
-                &agent,
-                m,
-                serde_json::json!({"why": m.why}),
-            );
+        if !conducted {
+            let agent = self.agent();
+            for (i, m) in out.iter_mut().enumerate() {
+                m.id = i as u32 + 1;
+                self.events.moment(
+                    "proposed",
+                    by::SEARCHER,
+                    &agent,
+                    m,
+                    serde_json::json!({"why": m.why}),
+                );
+            }
         }
         Ok(out)
     }
