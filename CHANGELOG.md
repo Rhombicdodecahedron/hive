@@ -3,6 +3,12 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.26.0 (2026-12-17)
+
+- `hive clips remake` takes `--template`, as `auto` does: a clip made again for an account
+  with a look drawn by hand keeps that look. Clipdeck's montage view remakes one clip at a time
+  this way.
+
 ## 0.25.1 (2026-12-17)
 
 - With the conductor, each moment keeps the number the scouts gave it through every step in

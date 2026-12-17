@@ -139,6 +139,9 @@ pub enum ClipsAction {
         /// Names the captions spell this way, comma-separated.
         #[arg(long)]
         vocabulary: Option<String>,
+        /// The account's look drawn by hand, as for `auto`: wins over the other looks.
+        #[arg(long, value_name = "FILE")]
+        template: Option<PathBuf>,
     },
     /// Cut one clip from parts you chose.
     Make {
@@ -442,21 +445,30 @@ pub fn run(action: ClipsAction) -> Result<()> {
             cams,
             follow,
             vocabulary,
+            template,
         } => {
             let video = video_path(&video)?;
             let text = std::fs::read_to_string(&moments)
                 .with_context(|| format!("couldn't read {}", moments.display()))?;
             let list: Vec<Value> = serde_json::from_str(&text)
                 .with_context(|| format!("{} isn't a moments.json", moments.display()))?;
-            let look = look_of(
-                &studio,
-                &video,
-                stream.as_deref(),
-                webcam.as_deref(),
-                cams.as_deref(),
-                follow.as_deref(),
-                &say,
-            )?;
+            let template = match template {
+                Some(f) => Some(template_of(&studio, &video, &f, &say)?),
+                None => None,
+            };
+            let look = if template.is_some() {
+                None
+            } else {
+                look_of(
+                    &studio,
+                    &video,
+                    stream.as_deref(),
+                    webcam.as_deref(),
+                    cams.as_deref(),
+                    follow.as_deref(),
+                    &say,
+                )?
+            };
             let mut words = studio.vocabulary().to_vec();
             words.extend(
                 vocabulary
@@ -465,7 +477,10 @@ pub fn run(action: ClipsAction) -> Result<()> {
                     .map(|w| w.trim().to_owned())
                     .filter(|w| !w.is_empty()),
             );
-            let studio = studio.with_stream(look).with_vocabulary(words);
+            let studio = studio
+                .with_stream(look)
+                .with_template(template)
+                .with_vocabulary(words);
             let out = out.unwrap_or_else(|| {
                 moments
                     .parent()
