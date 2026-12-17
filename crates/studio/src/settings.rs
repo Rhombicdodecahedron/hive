@@ -65,6 +65,9 @@ pub struct Settings {
     pub punchline: Option<bool>,
     /// Stories told over two clips on top of the others (0, the default: none).
     pub teasers: Option<usize>,
+    /// Readers of the transcript, each from its own angle, then a conductor who chooses (3 by
+    /// default; 1: one reader, no conductor).
+    pub scouts: Option<usize>,
     /// Names the captions spell this way (a streamer's, a game's), whatever was heard.
     #[serde(default)]
     pub vocabulary: Vec<String>,
@@ -216,6 +219,7 @@ impl Settings {
             keep_dark: self.keep_dark.unwrap_or(d.keep_dark),
             punchline: self.punchline.unwrap_or(d.punchline),
             teasers: self.teasers.unwrap_or(d.teasers),
+            scouts: self.scouts.unwrap_or(crate::prompt::SCOUTS.len()).max(1),
         }
     }
 }

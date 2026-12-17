@@ -66,6 +66,11 @@ pub enum ClipsAction {
         /// stops right before the outcome, part 2 shows it (studio.teasers).
         #[arg(long)]
         teasers: Option<usize>,
+        /// Readers of the transcript at once, each from its own angle (surprises, stakes, what
+        /// gets shared), then a conductor who chooses among all they found; 1: one reader
+        /// (studio.scouts, 3 by default).
+        #[arg(long)]
+        scouts: Option<usize>,
         /// Names the captions spell this way, comma-separated ("skeesox,Schedule I"), on top of
         /// studio.vocabulary.
         #[arg(long)]
@@ -321,6 +326,7 @@ pub fn run(action: ClipsAction) -> Result<()> {
             no_punchline,
             no_montage,
             teasers,
+            scouts,
             vocabulary,
             stream,
             webcam,
@@ -375,6 +381,9 @@ pub fn run(action: ClipsAction) -> Result<()> {
             opts.punchline &= !no_punchline;
             if let Some(t) = teasers {
                 opts.teasers = t;
+            }
+            if let Some(s) = scouts {
+                opts.scouts = s.max(1);
             }
             let made = studio.auto(&video, &out, &opts, &say)?;
             println!("{} clips in {}", made.len(), out.display());

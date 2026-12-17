@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use hive_studio::llm::{Anthropic, OpenAi};
-use hive_studio::{Llm, Moment, Options, Part, Segment, Studio, Word};
+use hive_studio::{Llm, Moment, Notes, Options, Part, Segment, Studio, Word};
 use serde_json::{Value, json};
 
 fn ffmpeg() -> bool {
@@ -766,4 +766,97 @@ fn a_dark_game_lit_by_a_lamp_is_kept_a_black_screen_isnt_unless_asked() {
             .unwrap()
             .keep
     );
+}
+
+#[test]
+fn three_scouts_read_at_once_and_the_conductor_chooses() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = temp("scouts");
+    let src = video(&dir);
+    let one = |start: &str, end: &str, hook: &str| {
+        chat(
+            &json!({"moments": [{"segments": [[start, end]], "hook": hook, "caption": "x #gta6",
+                "kind": "surprise", "why": "ça part", "score": 7}]})
+            .to_string(),
+        )
+    };
+    let (base, seen) = server(vec![
+        one("00:00.5", "00:19.0", "Premier"),
+        one("00:19.5", "00:38.0", "Deuxième"),
+        one("00:38.5", "00:57.0", "Troisième"),
+        chat(
+            r#"{"keep": [{"id": 3, "why": "le plus fort"}, {"id": 1, "why": "bon début"}],
+                "drop": [{"id": 2, "why": "même scène que le 3"}]}"#,
+        ),
+    ]);
+    let llm: Box<dyn Llm> = Box::new(OpenAi::new(
+        &format!("{base}/v1"),
+        Some("k".into()),
+        "test-model",
+    ));
+    let studio = Studio::new(dir.join("work"), Some(llm), None);
+    let notes = Notes {
+        transcript: "00:00.1 mot0 mot1\n00:30.0 boum".into(),
+        chat: false,
+        loud: false,
+        audience: false,
+        about: String::new(),
+    };
+    let opts = Options {
+        scouts: 3,
+        count: 2,
+        guidelines: "Les teasers en parties : à éviter.".into(),
+        ..Options::default()
+    };
+    let chosen = studio
+        .moments_from(&src, &notes, &opts, &|line| eprintln!("  {line}"))
+        .unwrap();
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 4, "three scouts, then the conductor");
+    let system = |i: usize| {
+        seen[i]["body"]["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let mut angles: Vec<&str> = (0..3)
+        .filter_map(|i| {
+            let s = system(i);
+            ["surprises", "stakes with an outcome", "comment and share"]
+                .into_iter()
+                .find(|a| s.contains(a))
+        })
+        .collect();
+    angles.sort_unstable();
+    assert_eq!(
+        angles,
+        ["comment and share", "stakes with an outcome", "surprises"],
+        "each scout its own angle"
+    );
+    assert!(system(3).contains("You choose which ones become clips"));
+    let asked = seen[3]["body"]["messages"][1]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        asked.contains("Les teasers en parties : à éviter."),
+        "{asked}"
+    );
+    // which hook the conductor saw as 1 and 3 depends on which scout answered first
+    let hook_of = |n: usize| {
+        let at = asked.find(&format!("\n{n}. [")).map(|i| i + 1).unwrap_or(0);
+        let block = &asked[at..];
+        let line = block.lines().find(|l| l.starts_with("Hook: ")).unwrap();
+        line.trim_start_matches("Hook: ").to_owned()
+    };
+    let hooks: Vec<&str> = chosen.iter().map(|m| m.hook.as_str()).collect();
+    assert_eq!(
+        hooks,
+        [hook_of(3), hook_of(1)],
+        "in the conductor's order, without what it left out"
+    );
+    assert!(chosen[0].why.contains("le plus fort") || chosen[0].why.contains("bon début"));
 }

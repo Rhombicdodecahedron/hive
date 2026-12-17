@@ -3,6 +3,13 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.25.0 (2026-12-17)
+
+- Studio: three scouts read the video at the same time, each from its own angle (surprises
+  and reactions, stakes with an outcome, what gets shared), and a conductor chooses among all
+  they found with the account's guidelines and numbers, saying why for each moment kept or
+  left out. `--scouts 1` (or `studio.scouts = 1`) for one reader as before.
+
 ## 0.24.0 (2026-12-16)
 
 - New accounts for an audience abroad. `hive account @page --new --country US` records the

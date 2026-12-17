@@ -33,6 +33,8 @@ pub mod by {
     pub const VIEWER: &str = "viewer";
     /// Finds the stories told in two parts.
     pub const TEASERS: &str = "teasers";
+    /// Chooses among every scout's moments which become clips, and in which order.
+    pub const CONDUCTOR: &str = "chef";
 }
 
 impl Events {

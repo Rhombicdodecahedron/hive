@@ -40,6 +40,9 @@ pub struct Options {
     pub punchline: bool,
     /// Stories told over two clips ("…-part1", "…-part2"), on top of the others; 0: none.
     pub teasers: usize,
+    /// Readers of the transcript, each from its own angle (`prompt::SCOUTS`), then a conductor
+    /// who chooses among all they found; 1: one reader who looks for everything, no conductor.
+    pub scouts: usize,
 }
 
 impl Default for Options {
@@ -55,6 +58,7 @@ impl Default for Options {
             keep_dark: false,
             punchline: true,
             teasers: 0,
+            scouts: 1,
         }
     }
 }
@@ -139,6 +143,8 @@ pub struct Made {
 const DARK: f64 = 40.0;
 /// A transcript longer than this is shown to the LLM in parts.
 const WINDOW_CHARS: usize = 45_000;
+/// Scouts asking the LLM at once.
+const SCOUTS_AT_ONCE: usize = 3;
 
 pub struct Studio {
     pub media: Media,
@@ -516,49 +522,126 @@ impl Studio {
             );
         }
         let windows = windows(&notes.transcript, WINDOW_CHARS);
-        let mut found = Vec::new();
-        for (i, text) in windows.iter().enumerate() {
-            if windows.len() > 1 {
+        let angles: Vec<Option<(&str, &str)>> = if opts.scouts > 1 {
+            prompt::SCOUTS
+                .iter()
+                .take(opts.scouts)
+                .map(|a| Some(*a))
+                .collect()
+        } else {
+            vec![None]
+        };
+        let tasks: Vec<(usize, Option<(&str, &str)>)> = (0..windows.len())
+            .flat_map(|w| angles.iter().map(move |a| (w, *a)))
+            .collect();
+        if angles.len() > 1 {
+            let names: Vec<&str> = angles.iter().flatten().map(|a| a.0).collect();
+            say(&format!(
+                "{} scouts read the video at the same time ({}), with {}",
+                angles.len(),
+                names.join(", "),
+                llm.name()
+            ));
+        } else if windows.len() == 1 {
+            say(&format!("asking {} for the best moments", llm.name()));
+        }
+        let ask = if opts.count == 0 {
+            None
+        } else {
+            Some((opts.count * 2).div_ceil(windows.len()) + 1)
+        };
+        let user = |w: usize| {
+            prompt::pick_user(
+                &title,
+                &windows[w],
+                ask,
+                MOST.div_ceil(windows.len()) + 1,
+                opts.min,
+                opts.max,
+            )
+        };
+        // the scouts read at the same time, a few at once: each waits minutes on the LLM
+        let mut answers: Vec<(usize, Option<&str>, Result<String>)> = Vec::new();
+        for chunk in tasks.chunks(SCOUTS_AT_ONCE) {
+            if chunk.len() == 1 && windows.len() > 1 {
                 say(&format!(
                     "asking {} about part {} of {}",
                     llm.name(),
-                    i + 1,
+                    chunk[0].0 + 1,
                     windows.len()
                 ));
-            } else {
-                say(&format!("asking {} for the best moments", llm.name()));
             }
-            let ask = if opts.count == 0 {
-                None
-            } else {
-                Some((opts.count * 2).div_ceil(windows.len()) + 1)
+            let done: Vec<_> = std::thread::scope(|scope| {
+                let running: Vec<_> = chunk
+                    .iter()
+                    .map(|(w, angle)| {
+                        let system = match angle {
+                            Some((_, a)) => prompt::scout_system(&system, a),
+                            None => system.clone(),
+                        };
+                        let text = user(*w);
+                        let llm = llm.as_ref();
+                        scope.spawn(move || llm.ask(&system, &[Part::Text(text)]))
+                    })
+                    .collect();
+                running
+                    .into_iter()
+                    .zip(chunk)
+                    .map(|(h, (w, angle))| {
+                        let r = h.join().unwrap_or_else(|_| {
+                            Err(Error::Llm {
+                                name: llm.name(),
+                                message: "a scout stopped halfway".into(),
+                            })
+                        });
+                        (*w, angle.map(|a| a.0), r)
+                    })
+                    .collect()
+            });
+            answers.extend(done);
+        }
+        let mut found: Vec<(Moment, &str)> = Vec::new();
+        let mut failed = 0;
+        for (_, angle, answer) in answers {
+            let parsed = answer.and_then(|a| {
+                moment::parse(&a).map_err(|e| Error::Llm {
+                    name: llm.name(),
+                    message: format!("answered without usable moments ({e})"),
+                })
+            });
+            let moments = match (parsed, angle) {
+                (Ok(m), _) => m,
+                // one scout lost is fewer moments, not a failed run
+                (Err(e), Some(a)) => {
+                    say(&format!("the \"{a}\" scout found nothing usable: {e}"));
+                    failed += 1;
+                    continue;
+                }
+                (Err(e), None) => return Err(e),
             };
-            let answer = llm.ask(
-                &system,
-                &[Part::Text(prompt::pick_user(
-                    &title,
-                    text,
-                    ask,
-                    MOST.div_ceil(windows.len()) + 1,
-                    opts.min,
-                    opts.max,
-                ))],
-            )?;
-            let moments = moment::parse(&answer).map_err(|e| Error::Llm {
-                name: llm.name(),
-                message: format!("answered without usable moments ({e})"),
-            })?;
             for m in moments {
                 match m.validated(duration, opts.min, opts.max) {
                     Ok(mut m) => {
                         m.caption = moment::tidy_tags(&m.caption, &opts.guidelines);
-                        found.push(m)
+                        found.push((m, angle.unwrap_or("")))
                     }
                     Err(why) => say(&format!("left out a moment: {why}")),
                 }
             }
         }
-        found.sort_by(|a, b| b.score.total_cmp(&a.score));
+        if failed > 0 && failed == tasks.len() {
+            return Err(Error::Llm {
+                name: llm.name(),
+                message: "no scout came back with usable moments".into(),
+            });
+        }
+        let found = if angles.len() > 1 && found.len() > 1 {
+            self.conduct(llm.as_ref(), &title, opts, found, say)
+        } else {
+            let mut found: Vec<Moment> = found.into_iter().map(|(m, _)| m).collect();
+            found.sort_by(|a, b| b.score.total_cmp(&a.score));
+            found
+        };
         let mut out: Vec<Moment> = Vec::new();
         for m in found {
             if !out.iter().any(|o| o.overlaps(&m)) {
@@ -583,6 +666,117 @@ impl Studio {
             );
         }
         Ok(out)
+    }
+
+    /// The conductor: all the scouts' moments at once, with the account's rules and numbers;
+    /// back in the order it chose, without the ones it left out. Its answer unusable, the
+    /// scouts' own scores decide, as with one scout.
+    fn conduct(
+        &self,
+        llm: &dyn Llm,
+        title: &str,
+        opts: &Options,
+        found: Vec<(Moment, &str)>,
+        say: &dyn Fn(&str),
+    ) -> Vec<Moment> {
+        let most = if opts.count == 0 {
+            MOST * 2
+        } else {
+            opts.count * 2
+        };
+        let listed: Vec<String> = found
+            .iter()
+            .enumerate()
+            .map(|(i, (m, scout))| {
+                format!(
+                    "{}. [{scout}] {} ({:.0} s), {}, the scout's score {:.1}\nHook: {}\nWhy: {}",
+                    i + 1,
+                    m.segments_text(),
+                    m.length(),
+                    if m.kind.is_empty() {
+                        "no kind"
+                    } else {
+                        m.kind.as_str()
+                    },
+                    m.score,
+                    m.hook,
+                    m.why
+                )
+            })
+            .collect();
+        say(&format!(
+            "the conductor chooses among {} moments",
+            found.len()
+        ));
+        let answer = llm.ask(
+            &prompt::conductor_system(most),
+            &[Part::Text(prompt::conductor_user(
+                title,
+                &opts.guidelines,
+                &listed.join("\n\n"),
+            ))],
+        );
+        let choice = answer.as_deref().ok().and_then(moment::parse_choice);
+        let by_score = |found: Vec<(Moment, &str)>| {
+            let mut v: Vec<Moment> = found.into_iter().map(|(m, _)| m).collect();
+            v.sort_by(|a, b| b.score.total_cmp(&a.score));
+            v
+        };
+        let Some((keep, drop)) = choice else {
+            let why = match &answer {
+                Err(e) => e.to_string(),
+                Ok(_) => "an answer without a choice in it".into(),
+            };
+            say(&format!(
+                "the conductor didn't choose ({why}): the scouts' scores decide"
+            ));
+            return by_score(found);
+        };
+        let agent = llm.name();
+        let mut slots: Vec<Option<(Moment, &str)>> = found.into_iter().map(Some).collect();
+        let mut kept = Vec::new();
+        for (id, why) in &keep {
+            let Some(slot) = (*id as usize).checked_sub(1).and_then(|i| slots.get_mut(i)) else {
+                continue;
+            };
+            if let Some((mut m, scout)) = slot.take() {
+                self.events.moment(
+                    "chosen",
+                    by::CONDUCTOR,
+                    &agent,
+                    &m,
+                    serde_json::json!({"why": why, "scout": scout, "rank": kept.len() + 1}),
+                );
+                if !why.is_empty() {
+                    m.why = format!("{} ({why})", m.why.trim_end_matches('.'));
+                }
+                kept.push(m);
+            }
+        }
+        let reasons: std::collections::HashMap<u32, &str> =
+            drop.iter().map(|(id, w)| (*id, w.as_str())).collect();
+        let mut left = 0;
+        for (i, slot) in slots.into_iter().enumerate() {
+            if let Some((m, scout)) = slot {
+                left += 1;
+                let why = reasons
+                    .get(&(i as u32 + 1))
+                    .copied()
+                    .unwrap_or("pas choisi");
+                self.events.moment(
+                    "left_out",
+                    by::CONDUCTOR,
+                    &agent,
+                    &m,
+                    serde_json::json!({"why": why, "scout": scout}),
+                );
+            }
+        }
+        say(&format!(
+            "the conductor kept {} moments and left {left} out",
+            kept.len()
+        ));
+        kept
     }
 
     /// Stories told over two clips, away from the moments already made: the LLM reads the

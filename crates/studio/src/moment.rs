@@ -677,6 +677,31 @@ pub fn parse_segments(text: &str) -> Result<Vec<Segment>> {
 /// Read the moments out of an LLM's answer: a JSON list, or `{"moments": [...]}`, possibly
 /// inside a ```json fence or after some talk. Times may be seconds or "mm:ss.s"; a part may be
 /// `{"start", "end"}` or `[start, end]`.
+/// Moments by their number in the conductor's list, each with why.
+pub type Picks = Vec<(u32, String)>;
+
+/// The conductor's choice: the ids to make in order, and the ones left out, each with why.
+/// None when the answer has no usable "keep".
+pub fn parse_choice(answer: &str) -> Option<(Picks, Picks)> {
+    let v = extract_json(answer)?;
+    let list = |key: &str| -> Vec<(u32, String)> {
+        v.get(key)
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| {
+                        let id = x.get("id")?.as_u64()? as u32;
+                        let why = x.get("why").and_then(Value::as_str).unwrap_or("").trim();
+                        Some((id, why.to_owned()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let keep = list("keep");
+    (!keep.is_empty()).then(|| (keep, list("drop")))
+}
+
 pub fn parse(answer: &str) -> Result<Vec<Moment>> {
     let value =
         extract_json(answer).ok_or_else(|| Error::Input("the answer has no JSON in it".into()))?;
@@ -1085,5 +1110,17 @@ mod tests {
         }];
         assert!(a.overlaps(&b));
         assert!(!a.overlaps(&c));
+    }
+
+    #[test]
+    fn the_conductors_choice_is_read_in_its_order() {
+        let (keep, drop) = parse_choice(
+            "Voici :\n```json\n{\"keep\": [{\"id\": 4, \"why\": \"le plus fort\"}, {\"id\": 1}], \"drop\": [{\"id\": 2, \"why\": \"même scène\"}]}\n```",
+        )
+        .unwrap();
+        assert_eq!(keep, [(4, "le plus fort".to_owned()), (1, String::new())]);
+        assert_eq!(drop, [(2, "même scène".to_owned())]);
+        assert!(parse_choice("{\"keep\": []}").is_none());
+        assert!(parse_choice("rien").is_none());
     }
 }

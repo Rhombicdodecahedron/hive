@@ -263,6 +263,13 @@ said, and the subtitles run ahead of the voice; aligned times keep them on it. W
 `whisper_model` to a ggml model file for `whisper-cli`. A video that already has its
 `<name>.words.json` next to it (`[{"w", "s", "e"}]`) isn't transcribed again.
 
+Three scouts read the transcript at the same time, each from its own angle: surprises and
+reactions, stakes with an outcome, what people comment and share. A conductor then sees all
+they found at once, with the account's guidelines (and what its numbers say, from Clipdeck),
+and chooses which moments become clips and in which order, each with why; the rest is left
+out with why too (`events.jsonl`, role `chef`). `scouts = 1` (or `--scouts 1`) is one reader
+who looks for everything, without a conductor.
+
 Each clip's punch line (the line people would quote: the punchline, the cry, the verdict) is
 written big over the game as it is said, popping in, the captions it repeats hidden meanwhile;
 `punchline = false` (or `--no-punchline`) leaves only the captions. `teasers = 2` (or

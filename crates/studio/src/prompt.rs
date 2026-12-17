@@ -353,6 +353,66 @@ them to the story: a horror game's scare gets \"scare\" then \"face\" on the scr
 gets \"zoom\" on it then \"face\" on the reaction. Leave \"effects\" empty for a moment \
 with no clear peak.";
 
+/// The angles several readers ("scouts") take on the same video, one each: three readers who
+/// each look for one thing miss less than one who looks for everything, and the conductor then
+/// chooses among all they found.
+pub const SCOUTS: [(&str, &str); 3] = [
+    (
+        "surprises",
+        "Look first for surprises and reactions: what nobody saw coming, a scare, a laugh, \
+         someone losing it, a moment the player (or the chat) reacts to.",
+    ),
+    (
+        "enjeux",
+        "Look first for stakes with an outcome: a rule of the game broken or pushed to its \
+         limit, a plan that works or fails, a clutch, a chase, a risk taken and what it gives.",
+    ),
+    (
+        "partage",
+        "Look first for what people comment and share: a discovery, a secret, a comparison, \
+         something absurd or hard to believe, a question viewers will argue about.",
+    ),
+];
+
+/// One scout's rules: the usual ones and its angle.
+pub fn scout_system(base: &str, angle: &str) -> String {
+    format!(
+        "{base}\n\nYou are one of several readers of this video, each with an angle. Yours: \
+         {angle} The others look for other things: propose what fits your angle, and only the \
+         best of it."
+    )
+}
+
+/// The conductor: every scout's moments at once, the account's rules and numbers, and the
+/// choice of which become clips, in which order, each with why.
+pub fn conductor_system(most: usize) -> String {
+    format!(
+        "You lead the making of short vertical clips (TikTok, Reels) from one long video. \
+         Several readers each read the whole video from their own angle and proposed moments. \
+         You choose which ones become clips and in what order, the best first.\n\n\
+         Keep a moment a stranger follows with no context, with its payoff inside the cut and \
+         something happening from its first seconds. Leave out two proposals of the same scene \
+         (keep the better one), weak ones, and what this account's rules or numbers advise \
+         against: its numbers are measured on its own posts, trust them over your taste. When it \
+         costs nothing, vary the kinds of moments.\n\n\
+         Answer with JSON only: {{\"keep\": [{{\"id\": 3, \"why\": \"…\"}}], \"drop\": \
+         [{{\"id\": 5, \"why\": \"…\"}}]}}. Every id once; \"keep\" in the order to make \
+         them, {most} at most. Each \"why\" in French, one short sentence."
+    )
+}
+
+/// What the conductor reads: the account's rules, then the moments, one per paragraph.
+pub fn conductor_user(title: &str, guidelines: &str, moments: &str) -> String {
+    let rules = if guidelines.trim().is_empty() {
+        "(none)".to_owned()
+    } else {
+        guidelines.trim().to_owned()
+    };
+    format!(
+        "Video: {title}\n\nThis account's rules and numbers:\n{rules}\n\nThe moments proposed:\n\n{moments}"
+    )
+}
+
 /// `rules` empty: [`RULES`].
 pub fn pick_system(rules: &str, guidelines: &str) -> String {
     let rules = if rules.trim().is_empty() {
