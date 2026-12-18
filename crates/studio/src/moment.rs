@@ -500,6 +500,8 @@ pub struct Viewing {
     pub verdict: String,
     pub watch: f64,
     pub why: String,
+    /// A title the clip delivers, when its own promises what isn't shown; empty: it holds.
+    pub title: String,
 }
 
 impl Viewing {
@@ -542,6 +544,7 @@ pub fn parse_viewing(answer: &str) -> Option<Viewing> {
         verdict,
         watch: v.get("watch").and_then(Value::as_f64).unwrap_or(5.0),
         why: text("why"),
+        title: text("title").chars().take(80).collect(),
     })
 }
 

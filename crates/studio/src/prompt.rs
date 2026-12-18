@@ -287,10 +287,14 @@ arrest on screen), something referred to that you never saw, a jump to another p
 you can't explain, a start where you don't know what is going on, an end that stops before \
 you know how it turned out. Then: would you watch it to the end?
 
+When the title promises something the clip doesn't show (\"three silent shots\" and you see a \
+shotgun, \"a third guard fires back\" and you never see him), write the title the clip does \
+deliver, in its language and its style, under 60 characters; otherwise leave it empty.
+
 Answer with JSON only:
 {\"story\": \"what happens, as you understood it\", \"missing\": [\"what you needed and didn't \
 get, precisely: what you expected to see or hear and where\"], \"verdict\": \"good|fix|drop\", \
-\"watch\": 0-10, \"why\": \"one sentence\"}
+\"watch\": 0-10, \"why\": \"one sentence\", \"title\": \"\"}
 good: you got it and it lands. fix: the story is there but the cut lacks something you name in \
 missing. drop: nothing worth a clip happens, or it can't be followed at all.";
 
@@ -303,10 +307,19 @@ picture shows what is going on; a person never named, a passing joke or chatter 
 nowhere is not a loose thread. Only flag what a viewer would really trip on: the payoff the \
 title promises never shown, or a line that makes no sense without something that was cut.";
 
-/// The review's system prompt for a genre: a filmed video's gets [`IRL_REVIEW`].
+/// Said to the editor and the viewer of a game's clip: on a real page (a GTA 6 stealth series)
+/// most clips were left out over "who is 'lui'?" when the guard was on screen.
+pub const GAME_REVIEW: &str = "\
+In a game, someone or something the picture shows needs no introduction: \"lui\", \"eux\", \
+\"il\" pointing at a guard, a car or a character on screen is not a loose thread, and neither \
+is a plan the player acts out on screen. Only flag what a viewer would really trip on: the \
+payoff the title promises never shown, a line that makes no sense without something that was \
+cut, an end before it turns out.";
+
+/// The review's system prompt for a genre: [`GAME_REVIEW`] or [`IRL_REVIEW`] after it.
 pub fn review_for(genre: Genre, base: &str) -> String {
     match genre {
-        Genre::Gaming => base.to_owned(),
+        Genre::Gaming => format!("{base}\n\n{GAME_REVIEW}"),
         Genre::Irl => format!("{base}\n\n{IRL_REVIEW}"),
     }
 }

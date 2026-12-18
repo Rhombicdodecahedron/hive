@@ -3,6 +3,20 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.28.0 (2026-12-18)
+
+- Fewer good clips left out, from the reasons on a real GTA 6 page (19 of 25 cut moments
+  lost in two videos):
+  - a part never starts in the middle of a sentence: its start goes back to where the
+    sentence began (a pause, a full stop), up to 6 s and never into the part before;
+  - a game's editor and viewer are told that "lui" or "eux" about a guard on screen is no
+    loose thread, only what a viewer would really trip on;
+  - the editor's last recut is kept unless it drops the clip, for every genre: the viewer
+    still watches what is made;
+  - a viewer who finds the title promises what isn't shown ("trois tirs silencieux" with a
+    shotgun) writes the title the clip delivers, and the clip is made again with it rather
+    than left out.
+
 ## 0.27.1 (2026-12-18)
 
 - A filmed video's clips aren't read like a stream's: the editor and the viewer are told the

@@ -200,6 +200,42 @@ pub fn parse_clock(text: &str) -> Option<f64> {
     Some(parts.iter().fold(0.0, |acc, p| acc * 60.0 + p))
 }
 
+/// How far back a part's start goes to take in the beginning of its sentence.
+const SENTENCE_BACK: f64 = 6.0;
+/// Under this, two words belong to one breath.
+const SENTENCE_GAP: f64 = 0.6;
+
+/// A part never starts in the middle of a sentence: the viewer hears "…infiltré la prison"
+/// and is lost. Its start goes back to where the sentence began (a pause, or a word ending in
+/// . ? !), up to [`SENTENCE_BACK`] seconds and never into the part before.
+pub fn from_sentence_start(segments: &[Segment], words: &[Word]) -> Vec<Segment> {
+    let mut out: Vec<Segment> = Vec::with_capacity(segments.len());
+    for seg in segments {
+        let floor = out
+            .last()
+            .map_or(0.0, |p| p.end)
+            .max(seg.start - SENTENCE_BACK);
+        let Some(mut i) = words.iter().position(|w| w.s >= seg.start - 0.05) else {
+            out.push(*seg);
+            continue;
+        };
+        while i > 0 {
+            let (prev, cur) = (&words[i - 1], &words[i]);
+            let ends = prev.w.trim_end().ends_with(['.', '?', '!', '…']);
+            if cur.s - prev.e >= SENTENCE_GAP || ends || prev.s < floor {
+                break;
+            }
+            i -= 1;
+        }
+        let start = words[i].s.min(seg.start).max(floor);
+        out.push(Segment {
+            start,
+            end: seg.end,
+        });
+    }
+    out
+}
+
 /// Start every part on its first real word: silence and fillers ("euh", "alors"…) go, since
 /// viewers decide in the first second. Ends stay: the payoff often comes after the voice.
 pub fn tighten(segments: &[Segment], words: &[Word], lead: f64) -> Vec<Segment> {
@@ -413,6 +449,51 @@ pub fn fix_numbers(words: &mut [Word]) {
         if let Some((_, digit)) = NUMBERS.iter().find(|(n, _)| core.eq_ignore_ascii_case(n)) {
             words[i].w = format!("{digit}{rest}");
         }
+    }
+}
+
+#[cfg(test)]
+mod sentence_tests {
+    use super::*;
+
+    fn w(w: &str, s: f64) -> Word {
+        Word {
+            w: w.into(),
+            s,
+            e: s + 0.3,
+            speaker: None,
+        }
+    }
+
+    #[test]
+    fn a_part_starts_where_its_sentence_does() {
+        let words = vec![
+            w("Bon.", 8.0),
+            w("J'ai", 9.0),
+            w("infiltré", 9.4),
+            w("la", 9.8),
+            w("prison", 10.1),
+            w("Après", 12.0),
+            w("une", 12.4),
+        ];
+        let at = |start: f64| from_sentence_start(&[Segment { start, end: 20.0 }], &words)[0].start;
+        assert_eq!(at(9.8), 9.0, "back to the word after the full stop");
+        assert_eq!(at(12.4), 12.0, "back to the word after the pause");
+        assert_eq!(at(12.0), 12.0, "already on a sentence's first word");
+        let two = from_sentence_start(
+            &[
+                Segment {
+                    start: 2.0,
+                    end: 9.5,
+                },
+                Segment {
+                    start: 9.8,
+                    end: 15.0,
+                },
+            ],
+            &words,
+        );
+        assert_eq!(two[1].start, 9.8, "never into the part before");
     }
 }
 

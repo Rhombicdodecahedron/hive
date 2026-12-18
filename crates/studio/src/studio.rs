@@ -1340,10 +1340,16 @@ impl Studio {
             ));
             let duration = self.media.duration(video)?;
             let note = prompt::viewer_note(&v.story, &v.missing);
+            // a title that promised what isn't shown is rewritten to what is, not the clip dropped
+            let mut moment = clip.moment.clone();
+            if !v.title.is_empty() && v.title != moment.hook {
+                say(&format!("retitled \"{}\" as \"{}\"", moment.hook, v.title));
+                moment.hook = v.title.clone();
+            }
             let Some(m) = self.follow_thread(
                 llm.as_ref(),
                 video,
-                clip.moment.clone(),
+                moment,
                 notes,
                 duration,
                 opts,
@@ -1438,7 +1444,7 @@ impl Studio {
         viewer: &str,
         say: &dyn Fn(&str),
     ) -> Result<Option<Moment>> {
-        for round in 0..=THREAD_ROUNDS {
+        for _ in 0..=THREAD_ROUNDS {
             let heard: Vec<String> = m
                 .segments
                 .iter()
@@ -1488,10 +1494,9 @@ impl Studio {
                 return Ok(Some(m));
             }
             let loose = thread.loose.join("; ");
-            // a filmed video's last recut is kept unless the editor drops it: each new cut there
-            // turns up a new small thread, and none ever ends up perfect
-            let last_irl = opts.genre == prompt::Genre::Irl && round == THREAD_ROUNDS;
-            if thread.drop || thread.segments.is_empty() || (round == THREAD_ROUNDS && !last_irl) {
+            // the last recut is kept unless the editor drops it: each new cut turns up a new small
+            // thread and none ever ends up perfect; the viewer still watches what is made
+            if thread.drop || thread.segments.is_empty() {
                 let why = if loose.is_empty() {
                     &thread.story
                 } else {
@@ -2115,7 +2120,11 @@ impl Studio {
     pub fn make(&self, video: &Path, words: &[Word], m: &Moment, out: &Path) -> Result<Made> {
         let duration = self.media.duration(video)?;
         let segments = words::settle(
-            &words::tighten(&crate::moment::played_through(&m.segments), words, 0.15),
+            &words::tighten(
+                &words::from_sentence_start(&crate::moment::played_through(&m.segments), words),
+                words,
+                0.15,
+            ),
             words,
             TAIL,
             duration,
