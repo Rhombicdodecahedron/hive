@@ -3,6 +3,18 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.27.0 (2026-12-18)
+
+- Clips of filmed videos (a vlog, cars, a challenge), not only games: `--genre irl` picks the
+  moments with rules of their own (the setup, the payoff on camera, the reaction; never the
+  intro, the outro or a sponsor read) and writes the captions around the creator and the
+  subject rather than a game.
+- `--aim` (on `auto` and `remake`): the vertical slice follows the main subject across the
+  frame, one look of the LLM at the clip's frames every 1.5 s, held still unless the subject
+  moves a fair way; the picture is taller for it, about half the frame's width.
+- `--language` on `auto` and `pick`: the video's language for the transcriber, in place of
+  `studio.language` (an English video on a French setup).
+
 ## 0.26.0 (2026-12-17)
 
 - `hive clips remake` takes `--template`, as `auto` does: a clip made again for an account

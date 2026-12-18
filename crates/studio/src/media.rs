@@ -473,6 +473,7 @@ impl Media {
         montage: &crate::edit::Montage,
         punch: Option<&render::PunchShown>,
         keywords: &[String],
+        aim: &[(f64, f64)],
         out: &Path,
     ) -> Result<()> {
         if segments.is_empty() {
@@ -626,7 +627,11 @@ impl Media {
                 &font,
                 layout,
                 texts.as_ref(),
-                &render::Moves { beats, montage },
+                &render::Moves {
+                    beats,
+                    montage,
+                    aim,
+                },
             ),
         };
         let mut cmd = Command::new(&self.ffmpeg);

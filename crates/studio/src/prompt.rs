@@ -50,6 +50,62 @@ video's language, in the words of the audience: \"When you…\", \"X players whe
 \"What happens when…\". No clickbait the clip doesn't deliver, no emoji. Specific beats \
 clever: \"He hides in a bin to lose the police\" beats \"You won't believe this\".";
 
+/// What makes a moment worth a clip in a filmed video (a vlog, cars, a challenge, a prank, a
+/// build): the same story shape as a game's, told by what the camera sees.
+pub const RULES_IRL: &str = "\
+You pick moments from a long filmed video (a vlog, a challenge, cars, a build, a prank, a \
+day out) for vertical short clips (TikTok, Reels, Shorts).
+
+What works, in order:
+1. Something visibly happens and pays off inside the clip: a crash, a break, a fail, a jump \
+that lands or doesn't, a reveal, a before and after, a bet won or lost. The viewer must see \
+the result, not hear about it later.
+2. A reaction to what just happened on camera: the scream, the laugh, the silence, the line \
+said right after. With what caused it, never alone.
+3. A line or an exchange that is funny or striking on its own, understood without the rest \
+of the video.
+
+What doesn't work: the intro and the outro (\"what's up guys\", asking to subscribe), a \
+sponsor or an ad read, driving or walking with nothing happening, long explanations, and \
+anything that needs the rest of the video to make sense.
+
+A clip is a small story with a thread: in its first seconds the viewer learns what is going \
+on (what they are about to do, what could go wrong), then sees it play out and how it ends. \
+Every line said in it must make sense to someone who sees only the clip: when someone talks \
+about something (\"that thing\", \"again\", \"like I said\", a person or a plan never \
+introduced), the clip shows it first, or the moment is left out.
+
+Shape of a clip:
+- 20 to 50 seconds in total (the clip's length is the sum of its parts), as long as the \
+story needs: never cut the payoff or the reaction short to make it shorter.
+- Start on the action or the line that sets it up, never on silence or \"so, um\". The \
+first second decides if people stay.
+- Up to 3 parts, each skip a stretch where nothing moves the story on; keep the end: the \
+payoff and the whole reaction to it, until it settles.
+- The hook is the line written on top of the clip: short (under 60 characters), in the \
+video's language, in the words of the audience: \"When you…\", \"What happens when…\". No \
+clickbait the clip doesn't deliver, no emoji. Specific beats clever: \"He drops a truck off \
+a ramp to fix it\" beats \"You won't believe this\".";
+
+/// The description and hashtags of a filmed video's clip.
+pub const CAPTION_IRL: &str = "\
+The caption is the post's description, in the video's language. Its first words are what \
+people would type to find the clip: who it is and what happens (\"WhistlinDiesel truck \
+crash\", \"tractor jump fail\"), then one sentence about this clip, an emoji at most two. \
+Then 3 to 5 hashtags, in this order: the creator's name, the subject (#trucks, #cars, \
+#farm), the kind of moment (#fail, #crash, #funny), then the account's own when its rules \
+give some. Write them as people search them: lowercase, no spaces, no accents. Never #fyp, \
+#foryou, #pourtoi, #viral or a tag that says nothing about the clip.";
+
+/// Where the main subject is in each frame, for a vertical cut of a horizontal video.
+pub const AIM_SYSTEM: &str = "\
+You see frames of a horizontal video, in order: left to right, then the next row. The clip \
+will show a narrow vertical slice of it, about half of its width. For each frame, say where \
+across the width the main subject is: the person speaking or acting, or what the action is \
+about (the vehicle, the jump, the thing being shown), the part a viewer must see. 0 is the \
+left edge, 1 the right edge, 0.5 the middle. When two things matter, the point between them; \
+when nothing does, 0.5. Answer with JSON only: {\"x\": [0.5, 0.42]}, one number per frame.";
+
 /// How the post's description and its hashtags are written. Said after the rules, even an
 /// account's own: TikTok's search reads the description, the words on screen and the words
 /// said, and the hashtags only sort a video, they don't push it.
@@ -413,18 +469,46 @@ pub fn conductor_user(title: &str, guidelines: &str, moments: &str) -> String {
     )
 }
 
-/// `rules` empty: [`RULES`].
+/// What kind of video the clips come from: the rules and captions follow it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Genre {
+    /// A game, played or streamed.
+    #[default]
+    Gaming,
+    /// Filmed for real: a vlog, cars, a challenge.
+    Irl,
+}
+
+impl Genre {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "" | "gaming" | "game" | "jeu" => Some(Self::Gaming),
+            "irl" | "vlog" => Some(Self::Irl),
+            _ => None,
+        }
+    }
+}
+
+/// `rules` empty: the genre's own ([`RULES`], [`RULES_IRL`]).
 pub fn pick_system(rules: &str, guidelines: &str) -> String {
+    pick_system_for(Genre::Gaming, rules, guidelines)
+}
+
+pub fn pick_system_for(genre: Genre, rules: &str, guidelines: &str) -> String {
+    let (base, caption) = match genre {
+        Genre::Gaming => (RULES, CAPTION),
+        Genre::Irl => (RULES_IRL, CAPTION_IRL),
+    };
     let rules = if rules.trim().is_empty() {
-        RULES
+        base
     } else {
         rules.trim()
     };
     if guidelines.trim().is_empty() {
-        format!("{rules}\n\n{CAPTION}")
+        format!("{rules}\n\n{caption}")
     } else {
         format!(
-            "{rules}\n\n{CAPTION}\n\nThis account's own rules:\n{}",
+            "{rules}\n\n{caption}\n\nThis account's own rules:\n{}",
             guidelines.trim()
         )
     }
@@ -602,6 +686,8 @@ mod tests {
     #[test]
     fn other_rules_replace_the_built_in_ones_and_guidelines_follow() {
         assert_eq!(pick_system("", ""), format!("{RULES}\n\n{CAPTION}"));
+        let irl = super::pick_system_for(super::Genre::Irl, "", "");
+        assert!(irl.starts_with(super::RULES_IRL) && irl.ends_with(super::CAPTION_IRL));
         let own = pick_system("Only fails.", "#gta6");
         assert!(
             own.starts_with("Only fails.") && own.ends_with("#gta6"),

@@ -219,6 +219,7 @@ impl Settings {
             keep_dark: self.keep_dark.unwrap_or(d.keep_dark),
             punchline: self.punchline.unwrap_or(d.punchline),
             teasers: self.teasers.unwrap_or(d.teasers),
+            genre: d.genre,
             scouts: self.scouts.unwrap_or(crate::prompt::SCOUTS.len()).max(1),
         }
     }

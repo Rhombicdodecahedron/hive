@@ -539,9 +539,10 @@ pub fn filtergraph(
     g.push_str(&format!(
         "[vc]{lift}split=2[bgsrc][fgsrc];\
          [bgsrc]scale={q}:{qh}:force_original_aspect_ratio=increase,crop={q}:{qh},boxblur=8:2,eq=brightness=-0.12,scale={w}:{h}[bg];\
-         [fgsrc]scale={zw}:{band}:force_original_aspect_ratio=increase,crop={w}:{band}{push}[fg];\
+         [fgsrc]scale={zw}:{band}:force_original_aspect_ratio=increase,crop={w}:{band}{aim}{push}[fg];\
          [bg][fg]overlay=0:{top}{shake}",
         lift = lift(moves),
+        aim = aim(moves.aim),
         push = push(moves, w, band),
         shake = shake(moves, w, h),
         q = w / 4,
@@ -571,12 +572,40 @@ pub fn filtergraph(
     g
 }
 
+/// The slice's left edge following the subject: its place drawn between the looks, kept
+/// inside the picture.
+fn aim(points: &[(f64, f64)]) -> String {
+    let Some(&(t0, x0)) = points.first() else {
+        return String::new();
+    };
+    let &(tn, xn) = points.last().unwrap_or(&(t0, x0));
+    let mut terms = vec![
+        format!("lt(t,{t0:.2})*{x0:.3}"),
+        format!("gte(t,{tn:.2})*{xn:.3}"),
+    ];
+    for w in points.windows(2) {
+        let ((a, xa), (b, xb)) = (w[0], w[1]);
+        if b - a < 0.01 {
+            continue;
+        }
+        terms.push(format!(
+            "gte(t,{a:.2})*lt(t,{b:.2})*({xa:.3}+({d:.3})*(t-{a:.2})/{l:.2})",
+            d = xb - xa,
+            l = b - a
+        ));
+    }
+    format!(":x='clip(({})*iw-ow/2,0,iw-ow)'", terms.join("+"))
+}
+
 /// The edit's moves for a clip: its beats (from the LLM, and the reactions seen on the
 /// webcam) and the montage around them.
 #[derive(Debug, Clone, Copy)]
 pub struct Moves<'a> {
     pub beats: &'a [crate::template::Beat],
     pub montage: &'a crate::edit::Montage,
+    /// Where the subject is across the frame along the clip (clip time, 0 left to 1 right):
+    /// the slice follows it. Empty: the middle.
+    pub aim: &'a [(f64, f64)],
 }
 
 static NO_MONTAGE: crate::edit::Montage = crate::edit::Montage {
@@ -590,6 +619,7 @@ impl Default for Moves<'_> {
         Moves {
             beats: &[],
             montage: &NO_MONTAGE,
+            aim: &[],
         }
     }
 }
@@ -842,6 +872,43 @@ fn stream_graph(
 }
 
 #[cfg(test)]
+mod aim_tests {
+    use super::*;
+
+    #[test]
+    fn the_slice_follows_the_subject_between_the_looks() {
+        assert_eq!(aim(&[]), "");
+        let x = aim(&[(0.75, 0.3), (2.25, 0.6)]);
+        assert!(
+            x.starts_with(":x='clip((lt(t,0.75)*0.300+gte(t,2.25)*0.600+"),
+            "{x}"
+        );
+        assert!(
+            x.contains("gte(t,0.75)*lt(t,2.25)*(0.300+(0.300)*(t-0.75)/1.50)"),
+            "{x}"
+        );
+        assert!(x.ends_with(")*iw-ow/2,0,iw-ow)'"), "{x}");
+        let moves = Moves {
+            aim: &[(0.75, 0.3), (2.25, 0.6)],
+            ..Moves::default()
+        };
+        let g = filtergraph(
+            &[Segment {
+                start: 0.0,
+                end: 3.0,
+            }],
+            &[] as &[&Path],
+            None,
+            Path::new("f.ttf"),
+            &Layout::default(),
+            None,
+            &moves,
+        );
+        assert!(g.contains("crop=1080:850:x='clip("), "{g}");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1020,6 +1087,7 @@ mod tests {
         let moves = Moves {
             beats: &beats,
             montage: &montage,
+            aim: &[],
         };
         assert_eq!(
             closeness(&moves).as_deref(),

@@ -506,6 +506,7 @@ pub fn graph(
     let game_moves = crate::render::Moves {
         beats: &[],
         montage,
+        aim: &[],
     };
     let cuts: &[f64] = if t.cuts == "none" { &[] } else { cuts };
     let videos: Vec<&Zone> = t.zones.iter().filter(|z| z.picture.is_none()).collect();

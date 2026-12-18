@@ -23,6 +23,13 @@ pub struct Rules {
     /// The account's own rules on top (hashtags, tone), in place of `studio.guidelines`.
     #[arg(long)]
     guidelines: Option<String>,
+    /// What kind of video: gaming (the default) or irl (a vlog, cars, a challenge): the rules
+    /// and the captions follow it.
+    #[arg(long)]
+    genre: Option<String>,
+    /// The video's language for the transcriber ("en", "fr"), in place of `studio.language`.
+    #[arg(long)]
+    language: Option<String>,
 }
 
 impl Rules {
@@ -33,6 +40,13 @@ impl Rules {
         }
         if let Some(g) = &self.guidelines {
             opts.guidelines = g.clone();
+        }
+        if let Some(g) = &self.genre {
+            opts.genre = hive_studio::prompt::Genre::parse(g)
+                .ok_or_else(|| anyhow!("no genre {g}: gaming or irl"))?;
+        }
+        if let Some(l) = &self.language {
+            opts.language = l.trim().to_lowercase();
         }
         Ok(())
     }
@@ -93,6 +107,10 @@ pub enum ClipsAction {
         /// The end card's line (default "Rejoins-nous sur Twitch").
         #[arg(long)]
         follow: Option<String>,
+        /// Follow the main subject across the frame, the picture taller and its sides cut where
+        /// nothing happens: a filmed video (a vlog, cars) rather than a game.
+        #[arg(long)]
+        aim: bool,
         #[command(flatten)]
         rules: Rules,
     },
@@ -142,6 +160,9 @@ pub enum ClipsAction {
         /// The account's look drawn by hand, as for `auto`: wins over the other looks.
         #[arg(long, value_name = "FILE")]
         template: Option<PathBuf>,
+        /// Follow the main subject across the frame, as for `auto`.
+        #[arg(long)]
+        aim: bool,
     },
     /// Cut one clip from parts you chose.
     Make {
@@ -335,6 +356,7 @@ pub fn run(action: ClipsAction) -> Result<()> {
             webcam,
             cams,
             follow,
+            aim,
             rules,
             template,
         } => {
@@ -369,7 +391,10 @@ pub fn run(action: ClipsAction) -> Result<()> {
                 }
                 None => studio,
             };
-            let studio = studio.with_stream(look).with_template(template);
+            let studio = studio
+                .with_stream(look)
+                .with_template(template)
+                .with_aim(aim);
             let studio = if no_montage {
                 studio.with_montage(false)
             } else {
@@ -446,6 +471,7 @@ pub fn run(action: ClipsAction) -> Result<()> {
             follow,
             vocabulary,
             template,
+            aim,
         } => {
             let video = video_path(&video)?;
             let text = std::fs::read_to_string(&moments)
@@ -480,7 +506,8 @@ pub fn run(action: ClipsAction) -> Result<()> {
             let studio = studio
                 .with_stream(look)
                 .with_template(template)
-                .with_vocabulary(words);
+                .with_vocabulary(words)
+                .with_aim(aim);
             let out = out.unwrap_or_else(|| {
                 moments
                     .parent()

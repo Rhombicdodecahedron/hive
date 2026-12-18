@@ -40,6 +40,8 @@ pub struct Options {
     pub punchline: bool,
     /// Stories told over two clips ("…-part1", "…-part2"), on top of the others; 0: none.
     pub teasers: usize,
+    /// What kind of video: its rules and captions.
+    pub genre: prompt::Genre,
     /// Readers of the transcript, each from its own angle (`prompt::SCOUTS`), then a conductor
     /// who chooses among all they found; 1: one reader who looks for everything, no conductor.
     pub scouts: usize,
@@ -58,6 +60,7 @@ impl Default for Options {
             keep_dark: false,
             punchline: true,
             teasers: 0,
+            genre: prompt::Genre::Gaming,
             scouts: 1,
         }
     }
@@ -162,6 +165,8 @@ pub struct Studio {
     /// The silences between lines cut: for talk (a podcast), not gameplay, where every cut
     /// shows as a jump in the game.
     pauses: bool,
+    /// The vertical slice follows the main subject across the frame (a filmed video), taller.
+    aim: bool,
     /// What each agent did with each moment, for a page to follow and runs to be compared.
     events: Events,
 }
@@ -183,6 +188,7 @@ impl Studio {
             montage: true,
             sounds: None,
             pauses: false,
+            aim: false,
             events: Events::default(),
         }
     }
@@ -190,6 +196,72 @@ impl Studio {
     /// Who answers for the agents' steps: the LLM's name, or nobody.
     fn agent(&self) -> String {
         self.llm_name().unwrap_or_default()
+    }
+
+    /// The picture follows the main subject across the frame, taller, its sides cut where
+    /// nothing happens: a filmed video, where the subject walks off the middle.
+    pub fn with_aim(mut self, on: bool) -> Self {
+        self.aim = on;
+        self
+    }
+
+    /// Where the main subject is across the frame, along what the clip plays: one look of the
+    /// LLM at frames every [`AIM_EVERY`] s, steadied so the picture only moves when the subject
+    /// does. Clip time and the subject's place (0 left, 1 right). No LLM or no answer: none,
+    /// the picture stays in the middle.
+    fn aim_at(&self, video: &Path, played: &[Segment], say: &dyn Fn(&str)) -> Vec<(f64, f64)> {
+        let Some(llm) = self.llm.as_ref() else {
+            return Vec::new();
+        };
+        let total: f64 = played.iter().map(Segment::len).sum();
+        let n = ((total / AIM_EVERY).ceil() as usize).clamp(2, AIM_MOST);
+        let fractions: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+        let times = spread(played, &fractions);
+        if times.len() != n {
+            return Vec::new();
+        }
+        let Ok(sheet) = self.media.work_file("aim.png") else {
+            return Vec::new();
+        };
+        if self
+            .media
+            .grid_of(video, &times, None, 4, 320, 180, &sheet)
+            .is_err()
+        {
+            return Vec::new();
+        }
+        let Ok(png) = fs::read(&sheet) else {
+            return Vec::new();
+        };
+        say(&format!(
+            "asking {} where the subject is in {n} frames",
+            llm.name()
+        ));
+        let answer = match llm.ask(
+            prompt::AIM_SYSTEM,
+            &[
+                Part::Png(png),
+                Part::Text(format!(
+                    "Where is the main subject in each of these {n} frames?"
+                )),
+            ],
+        ) {
+            Ok(a) => a,
+            Err(e) => {
+                say(&format!("the subject stays in the middle: {e}"));
+                return Vec::new();
+            }
+        };
+        let xs = parse_aim(&answer);
+        if xs.len() != n {
+            say("the subject stays in the middle: the answer didn't give one place per frame");
+            return Vec::new();
+        }
+        fractions
+            .iter()
+            .map(|f| f * total)
+            .zip(steady(&xs))
+            .collect()
     }
 
     /// The silences between lines cut (talk, not gameplay).
@@ -505,7 +577,7 @@ impl Studio {
         let duration = self.media.duration(video)?;
         let title = Self::title(video);
         // said here rather than in the rules, so a prompt of an account's own keeps them
-        let mut system = prompt::pick_system(&opts.rules, &opts.guidelines);
+        let mut system = prompt::pick_system_for(opts.genre, &opts.rules, &opts.guidelines);
         if notes.loud {
             system = format!("{system}\n\n{}", prompt::LOUD);
         }
@@ -2079,6 +2151,20 @@ impl Studio {
         };
         // the punch line in clip time: in the first part that says it, past the opening peak
         let kept = crate::moment::keep_punch(m.punch.clone(), &segments);
+        // a filmed video: the slice follows its subject, and is taller for it
+        let aim = if self.aim && layout.stream.is_none() && layout.template.is_none() {
+            self.aim_at(video, &played, &|_| {})
+        } else {
+            Vec::new()
+        };
+        let layout = if aim.is_empty() {
+            layout
+        } else {
+            std::borrow::Cow::Owned(Layout {
+                zoom: AIM_ZOOM,
+                ..layout.into_owned()
+            })
+        };
         let punch = kept.as_ref().and_then(|p| {
             let skip = usize::from(tease.is_some());
             let mut at = played.iter().take(skip).map(Segment::len).sum::<f64>();
@@ -2100,6 +2186,7 @@ impl Studio {
             &montage,
             punch.as_ref(),
             &m.keywords,
+            &aim,
             out,
         )?;
         let seconds = self.media.duration(out)?;
@@ -2274,6 +2361,56 @@ fn parse_face(answer: &str) -> Option<[f64; 2]> {
     ((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)).then_some([x, y])
 }
 
+/// A look at the frames every this many seconds of the clip, to follow its subject.
+const AIM_EVERY: f64 = 1.5;
+/// Frames in one look at most: past it, further apart.
+const AIM_MOST: usize = 36;
+/// How much taller than a full-width 16:9 band a followed subject's slice is: about half the
+/// frame's width shows.
+const AIM_ZOOM: f64 = 1.75;
+/// How far the subject moves before the picture follows: under it, a steady frame.
+const AIM_STEADY: f64 = 0.08;
+
+fn parse_aim(answer: &str) -> Vec<f64> {
+    let (Some(a), Some(b)) = (answer.find('{'), answer.rfind('}')) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&answer[a..=b.max(a)]) else {
+        return Vec::new();
+    };
+    v.get("x")
+        .and_then(Value::as_array)
+        .map(|xs| {
+            xs.iter()
+                .map(|x| x.as_f64().unwrap_or(0.5).clamp(0.0, 1.0))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The subject's places with one-frame mistakes dropped (a median of three) and small moves
+/// held, so the picture doesn't drift with every gesture.
+fn steady(xs: &[f64]) -> Vec<f64> {
+    let n = xs.len();
+    let median: Vec<f64> = (0..n)
+        .map(|i| {
+            let mut w = [xs[i.saturating_sub(1)], xs[i], xs[(i + 1).min(n - 1)]];
+            w.sort_by(f64::total_cmp);
+            w[1]
+        })
+        .collect();
+    let mut at = median.first().copied().unwrap_or(0.5);
+    median
+        .into_iter()
+        .map(|x| {
+            if (x - at).abs() > AIM_STEADY {
+                at = x;
+            }
+            at
+        })
+        .collect()
+}
+
 /// Times of the video at these fractions of what the clip plays, its parts end to end.
 fn spread(played: &[Segment], fractions: &[f64]) -> Vec<f64> {
     let total: f64 = played.iter().map(|s| s.end - s.start).sum();
@@ -2290,6 +2427,26 @@ fn spread(played: &[Segment], fractions: &[f64]) -> Vec<f64> {
         }
     }
     times
+}
+
+#[cfg(test)]
+mod aim_tests {
+    use super::*;
+
+    #[test]
+    fn the_subjects_place_holds_still_and_skips_one_frame_mistakes() {
+        assert_eq!(
+            parse_aim("ok {\"x\": [0.2, 1.4, \"?\"]}"),
+            vec![0.2, 1.0, 0.5]
+        );
+        let xs = steady(&[0.5, 0.52, 0.9, 0.48, 0.5, 0.7, 0.72, 0.71]);
+        assert_eq!(
+            xs[..5],
+            [0.5; 5],
+            "a jump on one frame is a mistake, a small move is held"
+        );
+        assert!(xs[5..].iter().all(|x| (x - 0.7).abs() < 1e-9), "{xs:?}");
+    }
 }
 
 pub fn parse_cams(answer: &str) -> Vec<[f64; 4]> {
