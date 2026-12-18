@@ -121,6 +121,8 @@ const THREAD_ROUNDS: usize = 2;
 /// A clip is watched at most this many times: made, recut once from what the viewer missed,
 /// watched again.
 const VIEWINGS: usize = 2;
+/// How much a viewer must want to watch a filmed video's clip through for a "fix" to keep it.
+const IRL_WATCH: f64 = 6.0;
 /// The steps of a run, beside its clips.
 pub const EVENTS: &str = "events.jsonl";
 
@@ -1286,7 +1288,7 @@ impl Studio {
         };
         let mut clip = clip;
         for round in 0..VIEWINGS {
-            let Some(v) = self.watch(llm.as_ref(), &clip, words)? else {
+            let Some(v) = self.watch(llm.as_ref(), &clip, words, opts.genre)? else {
                 return Ok(Some(clip));
             };
             self.events.moment(
@@ -1303,7 +1305,12 @@ impl Studio {
                     "file": clip.file.file_name().map(|n| n.to_string_lossy().into_owned()),
                 }),
             );
-            if v.good() {
+            // a filmed video's clip a viewer would watch through keeps, a small miss and all
+            let fine = opts.genre == prompt::Genre::Irl
+                && v.verdict == "fix"
+                && v.watch >= IRL_WATCH
+                && round + 1 == VIEWINGS;
+            if v.good() || fine {
                 say(&format!(
                     "a viewer got \"{}\" ({:.0}/10): {}",
                     clip.moment.hook, v.watch, v.story
@@ -1373,7 +1380,13 @@ impl Studio {
     }
 
     /// One viewer's look at a finished clip: 16 frames through it and its words, in order.
-    fn watch(&self, llm: &dyn Llm, clip: &Made, words: &[Word]) -> Result<Option<moment::Viewing>> {
+    fn watch(
+        &self,
+        llm: &dyn Llm,
+        clip: &Made,
+        words: &[Word],
+        genre: prompt::Genre,
+    ) -> Result<Option<moment::Viewing>> {
         let times: Vec<f64> = (0..16)
             .map(|k| clip.seconds * (f64::from(k) + 0.5) / 16.0)
             .collect();
@@ -1404,7 +1417,8 @@ impl Studio {
                 said.join("\n[cut]\n")
             }
         );
-        let answer = llm.ask(prompt::VIEWER_SYSTEM, &[Part::Png(png), Part::Text(text)])?;
+        let system = prompt::review_for(genre, prompt::VIEWER_SYSTEM);
+        let answer = llm.ask(&system, &[Part::Png(png), Part::Text(text)])?;
         Ok(moment::parse_viewing(&answer))
     }
 
@@ -1462,7 +1476,8 @@ impl Studio {
                 parts.push(Part::Png(png));
             }
             parts.push(Part::Text(text));
-            let answer = llm.ask(prompt::THREAD_SYSTEM, &parts)?;
+            let system = prompt::review_for(opts.genre, prompt::THREAD_SYSTEM);
+            let answer = llm.ask(&system, &parts)?;
             let Some(thread) = moment::parse_thread(&answer) else {
                 return Ok(Some(m));
             };
@@ -1473,7 +1488,10 @@ impl Studio {
                 return Ok(Some(m));
             }
             let loose = thread.loose.join("; ");
-            if thread.drop || thread.segments.is_empty() || round == THREAD_ROUNDS {
+            // a filmed video's last recut is kept unless the editor drops it: each new cut there
+            // turns up a new small thread, and none ever ends up perfect
+            let last_irl = opts.genre == prompt::Genre::Irl && round == THREAD_ROUNDS;
+            if thread.drop || thread.segments.is_empty() || (round == THREAD_ROUNDS && !last_irl) {
                 let why = if loose.is_empty() {
                     &thread.story
                 } else {

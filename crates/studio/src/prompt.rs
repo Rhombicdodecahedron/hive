@@ -294,6 +294,23 @@ get, precisely: what you expected to see or hear and where\"], \"verdict\": \"go
 good: you got it and it lands. fix: the story is there but the cut lacks something you name in \
 missing. drop: nothing worth a clip happens, or it can't be followed at all.";
 
+/// Said to the editor and the viewer of a filmed video's clip: the picture tells much of its
+/// story, and reading it like a stream's chatter left out nearly every clip of a real vlog.
+pub const IRL_REVIEW: &str = "\
+This clip comes from a filmed video (a vlog, cars, a challenge), not a game or a stream: the \
+picture tells much of its story. A clip that opens on an action under way is fine when the \
+picture shows what is going on; a person never named, a passing joke or chatter that leads \
+nowhere is not a loose thread. Only flag what a viewer would really trip on: the payoff the \
+title promises never shown, or a line that makes no sense without something that was cut.";
+
+/// The review's system prompt for a genre: a filmed video's gets [`IRL_REVIEW`].
+pub fn review_for(genre: Genre, base: &str) -> String {
+    match genre {
+        Genre::Gaming => base.to_owned(),
+        Genre::Irl => format!("{base}\n\n{IRL_REVIEW}"),
+    }
+}
+
 /// What a viewer said of the finished clip, for the editor to fix the cut with.
 pub fn viewer_note(story: &str, missing: &[String]) -> String {
     format!(

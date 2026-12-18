@@ -3,6 +3,14 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.27.1 (2026-12-18)
+
+- A filmed video's clips aren't read like a stream's: the editor and the viewer are told the
+  picture carries the story (an action under way at the start, a person never named is fine),
+  the editor's last recut is kept unless it drops the clip, and a viewer's "fix" at 6/10 or
+  more on the last look keeps it. On a WhistlinDiesel vlog, four clips of five were left out
+  before.
+
 ## 0.27.0 (2026-12-18)
 
 - Clips of filmed videos (a vlog, cars, a challenge), not only games: `--genre irl` picks the
