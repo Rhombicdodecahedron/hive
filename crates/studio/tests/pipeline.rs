@@ -413,8 +413,8 @@ fn a_streams_clip_has_its_webcam_on_top_and_ends_on_the_channel() {
     let out = dir.join("clip.mp4");
     let made = studio.make(&src, &[], &m, &out).unwrap();
     assert!(
-        (made.seconds - 13.2).abs() < 0.6,
-        "10 s, 1.2 s for the reaction to end and the 2 s card to follow: {}",
+        (made.seconds - 12.5).abs() < 0.6,
+        "10 s, 1.2 s for the reaction to end and the 1.3 s card to follow: {}",
         made.seconds
     );
     let probe = Command::new("ffprobe")
