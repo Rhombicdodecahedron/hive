@@ -121,8 +121,10 @@ const THREAD_ROUNDS: usize = 2;
 /// A clip is watched at most this many times: made, recut once from what the viewer missed,
 /// watched again.
 const VIEWINGS: usize = 2;
-/// How much a viewer must want to watch a filmed video's clip through for a "fix" to keep it.
-const IRL_WATCH: f64 = 6.0;
+/// How much a viewer must want to watch a clip through for a "fix" to keep it. A viewer asked
+/// what is missing always finds something: over four GTA videos not one clip was "good", and
+/// every single one was left out, 13 of them at 6 or 7 out of 10.
+const WATCHED: f64 = 6.0;
 /// The steps of a run, beside its clips.
 pub const EVENTS: &str = "events.jsonl";
 
@@ -1287,6 +1289,8 @@ impl Studio {
             return Ok(Some(clip));
         };
         let mut clip = clip;
+        // the first cut, kept aside while a recut is tried: the recut isn't always better
+        let mut before: Option<(Made, PathBuf, String)> = None;
         for round in 0..VIEWINGS {
             let Some(v) = self.watch(llm.as_ref(), &clip, words, opts.genre)? else {
                 return Ok(Some(clip));
@@ -1305,17 +1309,17 @@ impl Studio {
                     "file": clip.file.file_name().map(|n| n.to_string_lossy().into_owned()),
                 }),
             );
-            // a filmed video's clip a viewer would watch through keeps, a small miss and all
-            let fine = opts.genre == prompt::Genre::Irl
-                && v.verdict == "fix"
-                && v.watch >= IRL_WATCH
-                && round + 1 == VIEWINGS;
+            // a clip a viewer would watch through keeps, a small miss and all
+            let enough = v.verdict == "fix" && v.watch >= WATCHED;
+            let fine = enough && round + 1 == VIEWINGS;
             if v.good() || fine {
                 say(&format!(
                     "a viewer got \"{}\" ({:.0}/10): {}",
                     clip.moment.hook, v.watch, v.story
                 ));
-                return Ok(Some(clip));
+                return self
+                    .retitled(video, words, clip, &v.title, opts, say)
+                    .map(Some);
             }
             let missed = if v.missing.is_empty() {
                 v.why.clone()
@@ -1323,6 +1327,15 @@ impl Studio {
                 v.missing.join("; ")
             };
             if v.verdict == "drop" || round + 1 == VIEWINGS {
+                if let Some((first, title)) = put_back(before.take()) {
+                    say(&format!(
+                        "kept the first cut of \"{}\": the recut lost its viewer",
+                        first.moment.hook
+                    ));
+                    return self
+                        .retitled(video, words, first, &title, opts, say)
+                        .map(Some);
+                }
                 say(&format!(
                     "left out \"{}\": a viewer didn't follow it ({missed})",
                     clip.moment.hook
@@ -1357,6 +1370,15 @@ impl Studio {
                 say,
             )?
             else {
+                if enough {
+                    say(&format!(
+                        "kept \"{}\" as it was cut: a viewer would watch it ({:.0}/10)",
+                        clip.moment.hook, v.watch
+                    ));
+                    return self
+                        .retitled(video, words, clip, &v.title, opts, say)
+                        .map(Some);
+                }
                 set_aside(
                     &clip,
                     &format!("{missed}\n\nLe monteur n'a pas pu le recouper."),
@@ -1364,10 +1386,39 @@ impl Studio {
                 self.set_aside_event(&clip, &missed);
                 return Ok(None);
             };
+            if enough {
+                let copy = self.media.work_file("first-cut.mp4")?;
+                if fs::copy(&clip.file, &copy).is_ok() {
+                    before = Some((clip.clone(), copy, v.title.clone()));
+                }
+            }
             let shown = self.clip_words(video, words, &m, &opts.language, say);
             clip = self.make(video, &shown, &m, &clip.file)?;
         }
         Ok(Some(clip))
+    }
+
+    /// The clip with the title its viewer says it delivers, when its own promised more: a small
+    /// miss is forgiven, a title that lies isn't.
+    fn retitled(
+        &self,
+        video: &Path,
+        words: &[Word],
+        clip: Made,
+        title: &str,
+        opts: &Options,
+        say: &dyn Fn(&str),
+    ) -> Result<Made> {
+        if title.is_empty() || title == clip.moment.hook {
+            return Ok(clip);
+        }
+        say(&format!("retitled \"{}\" as \"{title}\"", clip.moment.hook));
+        let m = Moment {
+            hook: title.to_owned(),
+            ..clip.moment
+        };
+        let shown = self.clip_words(video, words, &m, &opts.language, say);
+        self.make(video, &shown, &m, &clip.file)
     }
 
     fn set_aside_event(&self, clip: &Made, why: &str) {
@@ -1873,6 +1924,45 @@ impl Studio {
             .collect()
     }
 
+    /// Around the words of each part, no flash of another scene: once the last word is said a
+    /// part ends before the video cuts away, and it starts after a cut that comes before its
+    /// first word. A cut under the words themselves is the video's own edit, and stays.
+    fn within_its_scenes(
+        &self,
+        video: &Path,
+        mut segments: Vec<Segment>,
+        words: &[Word],
+    ) -> Vec<Segment> {
+        let cut = |from: f64, to: f64| {
+            let frames = self
+                .media
+                .area_frames(video, from, to, [0.0, 0.0, 1.0, 1.0])
+                .ok()?;
+            let i = crate::scene::cut(&frames)?;
+            Some(from + i as f64 / crate::scene::FPS)
+        };
+        for seg in &mut segments {
+            let inside = |w: &&Word| w.s >= seg.start - 0.05 && w.s < seg.end - 0.05;
+            let first = words.iter().find(inside).map(|w| w.s);
+            // from inside the last word, not its end: whisper hears words up to 0.4 s late, and a
+            // cut there falls in the silence after the line
+            let said = words.iter().rev().find(inside).map(|w| w.s + 0.2);
+            let from = said.unwrap_or(seg.end - TAIL).max(seg.start);
+            if let Some(at) = cut(from, seg.end)
+                && at - 0.1 - seg.start > 1.5
+            {
+                seg.end = (at - 0.1).min(seg.end);
+            }
+            if let Some(first) = first
+                && let Some(at) = cut(seg.start, first + 0.2)
+                && seg.end - at > 1.5
+            {
+                seg.start = at;
+            }
+        }
+        segments
+    }
+
     /// The cameras in one clip's own frames (four of them), when the one found across the video
     /// isn't there. Kept in `<video>.clipcams.json`.
     fn clip_cams(&self, video: &Path, played: &[Segment]) -> Result<Vec<[f64; 4]>> {
@@ -2120,15 +2210,19 @@ impl Studio {
     pub fn make(&self, video: &Path, words: &[Word], m: &Moment, out: &Path) -> Result<Made> {
         let duration = self.media.duration(video)?;
         let segments = words::settle(
-            &words::tighten(
-                &words::from_sentence_start(&crate::moment::played_through(&m.segments), words),
+            &words::to_sentence_end(
+                &words::tighten(
+                    &words::from_sentence_start(&crate::moment::played_through(&m.segments), words),
+                    words,
+                    0.15,
+                ),
                 words,
-                0.15,
             ),
             words,
             TAIL,
             duration,
         );
+        let segments = self.within_its_scenes(video, segments, words);
         if segments.is_empty() {
             return Err(Error::Input(
                 "nothing left once the silences are cut".into(),
@@ -2335,6 +2429,13 @@ impl Studio {
 /// it as clips to post): a person can still
 /// watch them and judge the viewer.
 pub const SET_ASIDE: &str = "_mis-de-cote";
+
+/// The first cut of a clip back in its place, when there was one worth keeping.
+fn put_back(before: Option<(Made, PathBuf, String)>) -> Option<(Made, String)> {
+    let (made, copy, title) = before?;
+    fs::copy(copy, &made.file).ok()?;
+    Some((made, title))
+}
 
 /// A clip a viewer didn't follow moved to `SET_ASIDE`, with why in a text file beside it.
 fn set_aside(clip: &Made, why: &str) {

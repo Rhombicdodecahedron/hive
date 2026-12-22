@@ -236,6 +236,70 @@ pub fn from_sentence_start(segments: &[Segment], words: &[Word]) -> Vec<Segment>
     out
 }
 
+/// Where a word is really over: a transcript often holds it until the next one starts, over the
+/// silence between the two.
+pub fn spoken_end(w: &Word) -> f64 {
+    let letters = w.w.chars().filter(|c| c.is_alphanumeric()).count();
+    (w.s + 0.045 * letters.max(3) as f64).min(w.e)
+}
+
+/// How far past its end a part may run to finish the sentence it cuts.
+const SENTENCE_ON: f64 = 3.0;
+/// How far back a part's end goes when the sentence it cuts is too long to finish.
+const SENTENCE_OFF: f64 = 6.0;
+/// A sentence only this much into a part is the next idea starting, not the clip's last line.
+const JUST_BEGUN: f64 = 1.6;
+
+/// A part never ends in the middle of a sentence. One that just began before the end is the
+/// video's next idea: the part ends before it. One well under way is finished when that takes
+/// little, else left out whole. Never past the next part, nor back to under half of the part.
+pub fn to_sentence_end(segments: &[Segment], words: &[Word]) -> Vec<Segment> {
+    let closes = |i: usize| {
+        words[i].w.trim_end().ends_with(['.', '?', '!', '…'])
+            || words
+                .get(i + 1)
+                .is_none_or(|n| n.s - words[i].e >= SENTENCE_GAP)
+    };
+    let n = segments.len();
+    (0..n)
+        .map(|k| {
+            let seg = segments[k];
+            let same = seg;
+            let Some(last) = words
+                .iter()
+                .rposition(|w| w.s >= seg.start - 0.05 && w.s < seg.end - 0.05)
+            else {
+                return same;
+            };
+            if closes(last) {
+                return same;
+            }
+            let ceiling = segments.get(k + 1).map_or(f64::MAX, |s| s.start);
+            let on = (last + 1..words.len())
+                .take_while(|&i| words[i].e <= (seg.end + SENTENCE_ON).min(ceiling))
+                .find(|&i| closes(i));
+            let off = (0..last)
+                .rev()
+                .take_while(|&i| {
+                    words[i].e >= seg.end - SENTENCE_OFF
+                        && words[i].e - seg.start >= seg.len() / 2.0
+                })
+                .find(|&i| closes(i));
+            let begun = off.map_or(f64::MAX, |i| seg.end - words[i + 1].s);
+            let end = match (off, on) {
+                (Some(i), _) if begun <= JUST_BEGUN => words[i].e,
+                (_, Some(i)) => words[i].e,
+                (Some(i), None) => words[i].e,
+                (None, None) => return same,
+            };
+            Segment {
+                start: seg.start,
+                end,
+            }
+        })
+        .collect()
+}
+
 /// Start every part on its first real word: silence and fillers ("euh", "alors"…) go, since
 /// viewers decide in the first second. Ends stay: the payoff often comes after the voice.
 pub fn tighten(segments: &[Segment], words: &[Word], lead: f64) -> Vec<Segment> {
@@ -320,18 +384,34 @@ pub fn settle(segments: &[Segment], words: &[Word], tail: f64, duration: f64) ->
         .iter()
         .enumerate()
         .map(|(i, seg)| {
+            let last = words
+                .iter()
+                .rposition(|w| w.s >= seg.start - 0.05 && w.s < seg.end - 0.05);
             let mut end = seg.end;
-            if let Some(w) = words.iter().find(|w| w.s < end && w.e > end) {
+            if let Some(w) = last.map(|k| &words[k])
+                && w.e > end
+            {
                 end = w.e + 0.15;
             }
             if i + 1 == n {
-                end += tail;
+                // counted from the last word: a clip made again doesn't grow each time
+                end = end.max(last.map_or(seg.end, |k| words[k].e) + tail);
+            }
+            // the reaction plays out in the silence after the last word, never into the next
+            // sentence: an edited video has none, and its clips ended on another scene
+            let next = words
+                .iter()
+                .skip(last.map_or(0, |k| k + 1))
+                .find(|w| w.s >= seg.end - 0.05);
+            if let Some(next) = next {
+                let over = last.map_or(seg.start, |k| spoken_end(&words[k]));
+                end = end.min((next.s - 0.08).max(over));
             }
             // a part never runs into the next one
-            let next = segments.get(i + 1).map_or(duration, |s| s.start);
+            let ceiling = segments.get(i + 1).map_or(duration, |s| s.start);
             Segment {
                 start: seg.start,
-                end: end.min(next).min(duration).max(seg.end.min(duration)),
+                end: end.min(ceiling.max(seg.end)).min(duration),
             }
         })
         .collect()
@@ -455,6 +535,68 @@ pub fn fix_numbers(words: &mut [Word]) {
 #[cfg(test)]
 mod sentence_tests {
     use super::*;
+
+    #[test]
+    fn a_part_ends_where_its_sentence_does() {
+        let mut words = vec![
+            w("Il", 1.0),
+            w("tire.", 1.4),
+            w("C'est", 6.0),
+            w("magnifique.", 6.4),
+            w("Mais", 6.8),
+            w("à", 7.1),
+            w("première", 7.4),
+            w("vue", 7.7),
+            w("on", 8.0),
+            w("pourrait", 8.3),
+            w("croire.", 8.6),
+        ];
+        let at = |words: &[Word], end: f64| {
+            to_sentence_end(&[Segment { start: 0.5, end }], words)[0].end
+        };
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        assert!(near(at(&words, 7.5), 6.7), "the next idea just began: out");
+        assert!(near(at(&words, 8.5), 8.9), "nearly said: finished");
+        assert!(near(at(&words, 6.75), 6.75), "already on a full stop");
+        // the sentence never closes in reach: back to the last one that did
+        words.truncate(10);
+        for i in 0..20 {
+            words.push(w("et", 8.6 + 0.3 * f64::from(i)));
+        }
+        assert!(near(at(&words, 9.4), 6.7));
+    }
+
+    #[test]
+    fn a_word_held_until_the_next_lets_none_of_it_in() {
+        let mut haut = w("haut.", 9.0);
+        haut.e = 10.4;
+        let words = [haut, w("Pas", 10.4)];
+        let seg = [Segment {
+            start: 2.0,
+            end: 10.2,
+        }];
+        assert!((settle(&seg, &words, 1.2, 60.0)[0].end - 10.32).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_word_held_over_the_silence_is_over_before_it() {
+        let mut held = w("profonde.", 10.0);
+        held.e = 11.0;
+        assert!((spoken_end(&held) - 10.36).abs() < 1e-6);
+        held.e = 10.2;
+        assert!((spoken_end(&held) - 10.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_reaction_stops_before_the_next_sentence() {
+        let words = [w("Voilà.", 9.0), w("Ensuite", 9.7)];
+        let seg = [Segment {
+            start: 2.0,
+            end: 9.3,
+        }];
+        assert!((settle(&seg, &words, 1.2, 60.0)[0].end - 9.62).abs() < 1e-6);
+        assert!((settle(&seg, &words[..1], 1.2, 60.0)[0].end - 10.5).abs() < 1e-6);
+    }
 
     fn w(w: &str, s: f64) -> Word {
         Word {

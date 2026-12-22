@@ -37,6 +37,18 @@ pub fn switch(frames: &[Vec<u8>]) -> Option<usize> {
     Some(j + 1)
 }
 
+/// Mean change between two pictures in a row that only a hard cut makes: a game's camera
+/// turning fast stays under it.
+const CUT: f64 = 38.0;
+
+/// The first picture after a hard cut, in the whole frame.
+pub fn cut(frames: &[Vec<u8>]) -> Option<usize> {
+    frames
+        .windows(2)
+        .position(|p| apart(&p[0], &p[1]) > CUT)
+        .map(|i| i + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,6 +62,12 @@ mod tests {
         let mut frames: Vec<Vec<u8>> = [100, 104, 108, 106, 108].map(frame).to_vec();
         frames.extend([120, 135, 150, 160, 160, 160].map(frame));
         assert_eq!(switch(&frames), Some(5));
+    }
+
+    #[test]
+    fn a_hard_cut_is_found_and_a_fast_turn_is_not() {
+        assert_eq!(cut(&[60, 62, 130, 131].map(frame)), Some(2));
+        assert_eq!(cut(&[60, 80, 100, 120].map(frame)), None);
     }
 
     #[test]

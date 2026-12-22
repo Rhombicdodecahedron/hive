@@ -106,6 +106,9 @@ impl Stream {
     }
 }
 
+/// Under this, TikTok writes the account's name and the description over the video.
+const CLEAR_BOTTOM: u32 = 420;
+
 /// How long the sound fades out at the clip's end: it ends, rather than stops.
 const FADE_OUT: f64 = 0.45;
 
@@ -120,7 +123,8 @@ pub fn joined(segments: &[Segment]) -> String {
 }
 
 /// How long the card to follow the channel stays at the end, after the clip itself.
-pub const END_CARD: f64 = 2.0;
+/// Short: one viewer in fifty was still there at 2 s, and it counts in the watch rate.
+pub const END_CARD: f64 = 1.3;
 
 #[derive(Debug, Clone)]
 pub struct Layout {
@@ -138,7 +142,8 @@ pub struct Layout {
     pub uppercase: bool,
     /// How much taller than a full-width 16:9 band the gameplay is, its sides cut. At 1.0 it
     /// filled under a third of a phone screen, and most viewers of a real page left in the
-    /// first two seconds; the action sits in the middle of the picture, the sides can go.
+    /// first two seconds; the action sits in the middle of the picture, the sides can go. At
+    /// 1.4 it still left more of the screen to the blur than to the game.
     pub zoom: f64,
     /// The cameras on top (a stream, a duel between creators).
     pub stream: Option<Stream>,
@@ -158,7 +163,7 @@ impl Default for Layout {
             caption_words: 3,
             highlight: "&H0AD6FF&".into(),
             uppercase: true,
-            zoom: 1.4,
+            zoom: 1.75,
             stream: None,
             template: None,
         }
@@ -185,7 +190,9 @@ impl Layout {
         if self.stream.is_some() {
             return 330;
         }
-        self.height - (self.band_top() + self.band()) - 260
+        (self.height - (self.band_top() + self.band()))
+            .saturating_sub(260)
+            .max(CLEAR_BOTTOM)
     }
 }
 
@@ -904,7 +911,7 @@ mod aim_tests {
             None,
             &moves,
         );
-        assert!(g.contains("crop=1080:850:x='clip("), "{g}");
+        assert!(g.contains("crop=1080:1062:x='clip("), "{g}");
     }
 }
 
@@ -990,7 +997,7 @@ mod tests {
     #[test]
     fn the_gameplay_is_zoomed_and_its_sides_cut() {
         let layout = Layout::default();
-        assert_eq!(layout.band(), 850);
+        assert_eq!(layout.band(), 1062);
         let g = filtergraph(
             &[],
             &[] as &[&Path],
@@ -1000,7 +1007,7 @@ mod tests {
             None,
             &Moves::default(),
         );
-        assert!(g.contains("scale=1512:850:force_original_aspect_ratio=increase,crop=1080:850"));
+        assert!(g.contains("scale=1890:1062:force_original_aspect_ratio=increase,crop=1080:1062"));
         let flat = Layout {
             zoom: 1.0,
             ..Layout::default()
@@ -1110,7 +1117,7 @@ mod tests {
             g.contains("[vc]eq=gamma=1.45"),
             "a dark game brightened: {g}"
         );
-        assert!(g.contains(":eval=frame,crop=1080:850:x='("), "{g}");
+        assert!(g.contains(":eval=frame,crop=1080:1062:x='("), "{g}");
         assert!(
             g.contains("amovie='/k/whoosh.wav',aresample=48000,aformat=channel_layouts=stereo,volume=-4.0dB,adelay=2900:all=1[sx0]"),
             "{g}"
@@ -1189,9 +1196,9 @@ mod tests {
         assert!(g.contains("[c0]null[cam];[gamesrc]"), "{g}");
         assert!(g.contains("[cam][game]vstack=inputs=2"));
         assert!(g.contains("scale=-2:1314"), "the game fills the rest: {g}");
-        assert!(g.contains("tpad=stop_mode=clone:stop_duration=2"));
+        assert!(g.contains("tpad=stop_mode=clone:stop_duration=1.3"));
         assert!(g.contains("enable='gte(t,20.00)'"));
-        assert!(g.contains("apad=pad_dur=2"));
+        assert!(g.contains("apad=pad_dur=1.3"));
         assert!(g.ends_with("[aout]"));
     }
 

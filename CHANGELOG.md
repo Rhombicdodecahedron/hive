@@ -3,6 +3,20 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.29.0 (2026-12-22)
+
+- A clip ends on its last sentence. Hive always played 1.2 s past the end: in a video already
+  edited tight, that was the start of the next sentence, often on another scene, and nearly
+  every clip of four GTA videos ended that way. Now a part never ends mid-sentence, the
+  reaction plays out only in the silence after the last word, and a cut to the next scene
+  ends the part it falls in; no flash of the scene before either.
+- Every genre: a clip its viewer would watch through (6/10 or more) is kept even when they
+  still name something missing; when the recut does worse than the first cut, the first cut
+  comes back; a title that promises more than the clip shows is replaced on a kept clip too.
+- The game fills more of the screen (55 % rather than 44 %), and the captions sit above where
+  TikTok writes the account's name and the description.
+- A stream's end card stays 1.3 s rather than 2.
+
 ## 0.28.0 (2026-12-18)
 
 - Fewer good clips left out, from the reasons on a real GTA 6 page (19 of 25 cut moments
