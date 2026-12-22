@@ -3,6 +3,11 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.29.1 (2026-12-22)
+
+- Of a clip's first cut and its recut, the one its viewer liked more goes out: a recut at 6/10
+  no longer replaces a first cut at 7.
+
 ## 0.29.0 (2026-12-22)
 
 - A clip ends on its last sentence. Hive always played 1.2 s past the end: in a video already

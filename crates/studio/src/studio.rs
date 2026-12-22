@@ -1290,7 +1290,7 @@ impl Studio {
         };
         let mut clip = clip;
         // the first cut, kept aside while a recut is tried: the recut isn't always better
-        let mut before: Option<(Made, PathBuf, String)> = None;
+        let mut before: Option<(Made, PathBuf, String, f64)> = None;
         for round in 0..VIEWINGS {
             let Some(v) = self.watch(llm.as_ref(), &clip, words, opts.genre)? else {
                 return Ok(Some(clip));
@@ -1311,7 +1311,9 @@ impl Studio {
             );
             // a clip a viewer would watch through keeps, a small miss and all
             let enough = v.verdict == "fix" && v.watch >= WATCHED;
-            let fine = enough && round + 1 == VIEWINGS;
+            // the first cut was watched more willingly than its recut: that one goes out
+            let worse = !v.good() && before.as_ref().is_some_and(|b| v.watch < b.3);
+            let fine = enough && !worse && round + 1 == VIEWINGS;
             if v.good() || fine {
                 say(&format!(
                     "a viewer got \"{}\" ({:.0}/10): {}",
@@ -1329,7 +1331,7 @@ impl Studio {
             if v.verdict == "drop" || round + 1 == VIEWINGS {
                 if let Some((first, title)) = put_back(before.take()) {
                     say(&format!(
-                        "kept the first cut of \"{}\": the recut lost its viewer",
+                        "kept the first cut of \"{}\": its viewer liked the recut less",
                         first.moment.hook
                     ));
                     return self
@@ -1389,7 +1391,7 @@ impl Studio {
             if enough {
                 let copy = self.media.work_file("first-cut.mp4")?;
                 if fs::copy(&clip.file, &copy).is_ok() {
-                    before = Some((clip.clone(), copy, v.title.clone()));
+                    before = Some((clip.clone(), copy, v.title.clone(), v.watch));
                 }
             }
             let shown = self.clip_words(video, words, &m, &opts.language, say);
@@ -2431,8 +2433,8 @@ impl Studio {
 pub const SET_ASIDE: &str = "_mis-de-cote";
 
 /// The first cut of a clip back in its place, when there was one worth keeping.
-fn put_back(before: Option<(Made, PathBuf, String)>) -> Option<(Made, String)> {
-    let (made, copy, title) = before?;
+fn put_back(before: Option<(Made, PathBuf, String, f64)>) -> Option<(Made, String)> {
+    let (made, copy, title, _) = before?;
     fs::copy(copy, &made.file).ok()?;
     Some((made, title))
 }
