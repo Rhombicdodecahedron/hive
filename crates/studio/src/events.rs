@@ -27,6 +27,8 @@ pub mod by {
     pub const JUDGE: &str = "juge";
     /// Reads the cut as it will be heard, with what is said around it.
     pub const THREAD: &str = "fil";
+    /// Decides how the clip is played: sped up, seen again, commented, its title.
+    pub const DIRECTOR: &str = "réalisateur";
     /// Makes the clip's file: no LLM.
     pub const EDIT: &str = "montage";
     /// Watches the finished clip with nothing else.

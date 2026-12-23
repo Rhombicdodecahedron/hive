@@ -163,6 +163,10 @@ pub enum ClipsAction {
         /// Follow the main subject across the frame, as for `auto`.
         #[arg(long)]
         aim: bool,
+        /// Have the LLM stage each clip again first (what speeds up, plays again, what is
+        /// written on it, its title), and write the staged moments to `staged.json`.
+        #[arg(long)]
+        direct: bool,
     },
     /// Cut one clip from parts you chose.
     Make {
@@ -194,6 +198,7 @@ fn open(home: &Home) -> Result<(Studio, Options)> {
         .with_clip_transcriber(settings.clip_transcriber()?)
         .with_vocabulary(settings.vocabulary.clone())
         .with_montage(settings.montage.unwrap_or(true))
+        .with_full(true)
         .with_pauses(settings.pauses.unwrap_or(false))
         .with_sounds(hive_studio::edit::Kit::load(
             &settings
@@ -394,7 +399,8 @@ pub fn run(action: ClipsAction) -> Result<()> {
             let studio = studio
                 .with_stream(look)
                 .with_template(template)
-                .with_aim(aim);
+                .with_aim(aim)
+                .with_full(!aim && opts.genre == hive_studio::prompt::Genre::Gaming);
             let studio = if no_montage {
                 studio.with_montage(false)
             } else {
@@ -472,6 +478,7 @@ pub fn run(action: ClipsAction) -> Result<()> {
             vocabulary,
             template,
             aim,
+            direct,
         } => {
             let video = video_path(&video)?;
             let text = std::fs::read_to_string(&moments)
@@ -507,12 +514,14 @@ pub fn run(action: ClipsAction) -> Result<()> {
                 .with_stream(look)
                 .with_template(template)
                 .with_vocabulary(words)
-                .with_aim(aim);
+                .with_aim(aim)
+                .with_full(!aim);
             let out = out.unwrap_or_else(|| {
                 moments
                     .parent()
                     .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
             });
+            let mut staged: Vec<Value> = Vec::new();
             for item in list {
                 let (Some(file), Some(m)) = (
                     item.get("file").and_then(Value::as_str),
@@ -522,9 +531,21 @@ pub fn run(action: ClipsAction) -> Result<()> {
                     continue;
                 };
                 let name = Path::new(file).file_name().unwrap_or_default();
+                let m = if direct {
+                    let m = studio.directed(&video, &load_words(&video)?, m, "", "", &say);
+                    staged.push(serde_json::json!({"file": out.join(name), "moment": &m}));
+                    m
+                } else {
+                    m
+                };
                 say(&format!("making \"{}\"", m.hook));
                 let made = make(&studio, &video, &m, &out.join(name))?;
                 println!("saved {} ({:.0} s)", made.file.display(), made.seconds);
+            }
+            if !staged.is_empty() {
+                let path = out.join("staged.json");
+                std::fs::write(&path, serde_json::to_vec_pretty(&staged)?)
+                    .with_context(|| format!("couldn't write {}", path.display()))?;
             }
         }
         ClipsAction::Make {

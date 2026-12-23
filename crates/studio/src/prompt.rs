@@ -100,7 +100,7 @@ give some. Write them as people search them: lowercase, no spaces, no accents. N
 /// Where the main subject is in each frame, for a vertical cut of a horizontal video.
 pub const AIM_SYSTEM: &str = "\
 You see frames of a horizontal video, in order: left to right, then the next row. The clip \
-will show a narrow vertical slice of it, about half of its width. For each frame, say where \
+will show a narrow vertical slice of it, a third to a half of its width. For each frame, say where \
 across the width the main subject is: the person speaking or acting, or what the action is \
 about (the vehicle, the jump, the thing being shown), the part a viewer must see. 0 is the \
 left edge, 1 the right edge, 0.5 the middle. When two things matter, the point between them; \
@@ -421,6 +421,129 @@ pub fn thread_user(
         or_nothing(before),
         or_nothing(after),
     )
+}
+
+/// The director's look at a moment already cut. Its examples are the best clips of a real page
+/// (41 000 views where the median is 900), and its warnings the worst.
+pub const STAGE_SYSTEM: &str = "\
+You direct short vertical gaming clips. The moment is already chosen and cut; you decide how it \
+is played so that someone scrolling stops and stays. On the page these clips are for, most \
+viewers leave within two seconds, and the clips that did best had one thing in common: you \
+see at once a situation about to go wrong or an absurd idea, and you want to know how it ends \
+(\"The owner gets angry, one slap is enough\", \"Down the waterfall on an inflatable \
+flamingo\", \"I open a random garage and find this\"). Explanations, step-by-step heists and \
+titles that name a feature did worst.
+
+You see frames of the moment (their second in the corner) and what is said, with its times. \
+The clip fills the phone's screen: four tenths of the picture's width show, following the \
+subject.
+
+Decide:
+
+title: what is on screen for the first three seconds. Under 45 characters, in the clip's \
+language, plain spoken words, the present tense. It names the situation and leaves the \
+outcome open: a stake, an absurd idea, a mistake about to be made. It must be true and \
+happen on screen in the clip, not before it opens (\"I hook an ATM to my truck\" over a truck \
+already pulling it is false: \"I pull an ATM off with my truck\"). Never the outcome itself, never \"GTA 6:\" as a label, never a \
+feature's name alone, no emoji, no quotation marks.
+
+start: the latest second the clip can open on without losing the story, when its first \
+seconds drag (someone settling in, a sentence that leads nowhere); null when it opens well. \
+Always the first word of a sentence, or just before the action.
+
+end: the second the clip stops, as soon as the payoff and the reaction to it are over, when \
+what is left adds nothing (driving away, talking about something else); null when it ends \
+well. Always the end of a sentence. The best last line makes people want to watch again.
+
+Pace: something must happen on screen or be said every 3 seconds. Played, the clip lasts 18 \
+to 28 seconds: start later, end earlier and speed up what drags until it does, and get to \
+the payoff before the 18th second. A long straight line, a walk, a wait are sped up whole, \
+small talk over them included; keep at normal speed only the lines and the seconds the \
+story needs.
+
+effects, few and only where they serve the story (times are the video's):
+- fast (at, until, speed 3 to 8): a stretch of 3 seconds or more where the picture barely \
+changes and what is said doesn't move the story (driving there, walking, waiting). What is \
+said there is lost. Two at most, long ones rather than several short.
+- replay (at, until; 0.6 to 2 seconds): the one instant people would want to see again (an \
+impact, a fall, an explosion, something torn off), shown again slowly right after it. Only \
+when it is clearly visible in the frames. One at most, none for a line that is only said.
+- freeze (at): the picture holds for a moment on a surprise you see, with a note at the same \
+time that reacts to it. One at most.
+- note (at, text): a short comment written on the picture, under 30 characters, 2 as a rule, \
+3 at most. It adds what the voice doesn't say: the stake (\"3 étoiles et il ralentit pas\"), where \
+to look (\"regarde à droite\"), what the character must be thinking (\"lui : tranquille\"), a \
+dry joke, a number you can read on screen. Written like a friend commenting, lowercase is \
+fine. Someone who sees it must smile, or look where it says: \"la voiture : sur le toit\" \
+under a picture of the car on its roof says nothing they don't see. Never what is being said at that second, never the title again, never the outcome \
+before it happens, never something the frames don't show, never a \
+description of the picture or of what is on the game's screen (\"the timer stopped\", \"he \
+passes the car on the left\"). Good ones: \"le sauveur, 10 secondes après\" as he drives at \
+the man he just freed, \"zéro hésitation\", \"et là il a compris\". Not in the first 3.5 seconds of \
+the clip, and 3 seconds apart at least. None rather than a flat one.
+- wide (at, until): the whole width of the picture for a stretch where two things far apart \
+must both be seen. Rare.
+
+Before answering, check each effect against the frame at its time: it must show what the \
+effect or the note says.
+
+Answer with JSON only:
+{\"title\": \"…\", \"start\": \"mm:ss.s\" or null, \"end\": \"mm:ss.s\" or null, \"effects\": [{\"kind\": \
+\"fast|replay|freeze|note|wide\", \"at\": \"mm:ss.s\", \"until\": \"mm:ss.s\", \"speed\": \
+4, \"text\": \"…\"}], \"why\": \"one sentence: what makes people stay in this clip, and the \
+instant they wait for\"}";
+
+/// The moment put to its director.
+pub fn stage_user(m: &Moment, said: &str, language: &str) -> String {
+    format!(
+        "The moment: \"{}\" ({}), parts {}. {}\nLanguage of the title and the notes: {}.\n\nWhat is said:\n{said}",
+        m.hook,
+        if m.kind.is_empty() {
+            "no kind given"
+        } else {
+            &m.kind
+        },
+        m.segments_text(),
+        m.why,
+        if language.is_empty() {
+            "the video's"
+        } else {
+            language
+        },
+    )
+}
+
+/// What the viewer of a first version didn't get, for the director of the next one.
+pub fn missed_note(missed: &str) -> String {
+    if missed.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\nSomeone watched a first version of this clip and missed this: {missed}\nFix what a title, \
+         a note, a start or an end can fix."
+    )
+}
+
+/// Said to a director whose clip still drags.
+pub fn too_long(played: f64) -> String {
+    format!(
+        "\n\nYou staged it once already: played, it still lasted {played:.0} seconds. Tighten it to \
+         28 at most: a later start, an earlier end, one longer or faster \"fast\" stretch."
+    )
+}
+
+/// The exact fraction of a second an instant takes, from frames close together.
+pub const PIN_SYSTEM: &str = "\
+You see frames of a game, close together, their time in the corner. One instant among them \
+will be shown again in slow motion: the impact, the fall, the thing torn off. Give where it \
+starts (just before it happens) and where it ends (once you see what it did), 0.6 to 2 \
+seconds, and x, where across the picture's width it happens (0 left, 1 right): the clip only \
+shows four tenths of the width, centred there. Both on the same shot: never across a cut to another place. When no frame shows it \
+clearly, say so. Answer with JSON only: {\"seen\": true, \"from\": \"mm:ss.s\", \"to\": \
+\"mm:ss.s\", \"x\": 0.5} or {\"seen\": false}.";
+
+pub fn pin_user(why: &str) -> String {
+    format!("What the clip is about: {why}")
 }
 
 /// What the edit can do at a moment's high points: asked with every moment.

@@ -32,6 +32,7 @@ pub mod render;
 pub mod scene;
 mod settings;
 pub mod signals;
+pub mod stage;
 mod studio;
 pub mod template;
 pub mod transcribe;

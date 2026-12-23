@@ -236,6 +236,36 @@ pub fn from_sentence_start(segments: &[Segment], words: &[Word]) -> Vec<Segment>
     out
 }
 
+/// What is said from `from` to `to`, a line every pause or sentence, each with its second.
+pub fn timed(words: &[Word], from: f64, to: f64) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let mut last: Option<&Word> = None;
+    for w in words.iter().filter(|w| w.s >= from - 0.05 && w.s < to) {
+        let new =
+            last.is_none_or(|l| w.s - l.e > 0.5 || l.w.trim_end().ends_with(['.', '?', '!', '…']));
+        match lines.last_mut() {
+            Some(l) if !new => {
+                l.push(' ');
+                l.push_str(w.w.trim());
+            }
+            _ => lines.push(format!("{} {}", clock(w.s), w.w.trim())),
+        }
+        last = Some(w);
+    }
+    lines.join("\n")
+}
+
+/// A word no sentence ends on: a pause after it is someone looking for the next one.
+fn dangling(word: &str) -> bool {
+    const OPEN: [&str; 43] = [
+        "a", "au", "aux", "avec", "ce", "ces", "dans", "de", "des", "donc", "du", "elle", "en",
+        "est", "et", "il", "ils", "je", "la", "le", "les", "leur", "ma", "mais", "mon", "ou",
+        "par", "pour", "que", "qui", "sa", "ses", "si", "son", "sur", "un", "une", "the", "to",
+        "of", "and", "for", "with",
+    ];
+    OPEN.contains(&plain(word).as_str())
+}
+
 /// Where a word is really over: a transcript often holds it until the next one starts, over the
 /// silence between the two.
 pub fn spoken_end(w: &Word) -> f64 {
@@ -258,7 +288,7 @@ pub fn to_sentence_end(segments: &[Segment], words: &[Word]) -> Vec<Segment> {
         words[i].w.trim_end().ends_with(['.', '?', '!', '…'])
             || words
                 .get(i + 1)
-                .is_none_or(|n| n.s - words[i].e >= SENTENCE_GAP)
+                .is_none_or(|n| n.s - words[i].e >= SENTENCE_GAP && !dangling(&words[i].w))
     };
     let n = segments.len();
     (0..n)
@@ -585,6 +615,28 @@ mod sentence_tests {
         assert!((spoken_end(&held) - 10.36).abs() < 1e-6);
         held.e = 10.2;
         assert!((spoken_end(&held) - 10.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_pause_after_a_little_word_is_not_an_end() {
+        let words = [
+            w("Il", 1.0),
+            w("a", 1.3),
+            w("du", 1.6),
+            w("mal", 1.9),
+            w("à", 2.2),
+            w("courir", 3.4),
+            w("Bon", 9.0),
+        ];
+        let end = to_sentence_end(
+            &[Segment {
+                start: 0.5,
+                end: 2.6,
+            }],
+            &words,
+        )[0]
+        .end;
+        assert!((end - words[5].e).abs() < 1e-6, "{end}");
     }
 
     #[test]

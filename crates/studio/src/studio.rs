@@ -171,8 +171,23 @@ pub struct Studio {
     pauses: bool,
     /// The vertical slice follows the main subject across the frame (a filmed video), taller.
     aim: bool,
+    /// The game over the whole screen, staged by a director (a game without a camera).
+    full: bool,
     /// What each agent did with each moment, for a page to follow and runs to be compared.
     events: Events,
+}
+
+/// A clip ready to be edited, its director's wishes about time already played.
+struct Staged<'v> {
+    /// The video, or the clip's shots joined into one.
+    video: std::borrow::Cow<'v, Path>,
+    pieces: Vec<Vec<Segment>>,
+    tease: Option<Segment>,
+    words: Vec<Word>,
+    /// The moment in the time of `video`.
+    moment: Moment,
+    stage: crate::stage::Stage,
+    cues: Vec<(f64, crate::edit::Cue)>,
 }
 
 impl Studio {
@@ -193,6 +208,7 @@ impl Studio {
             sounds: None,
             pauses: false,
             aim: false,
+            full: false,
             events: Events::default(),
         }
     }
@@ -206,6 +222,13 @@ impl Studio {
     /// nothing happens: a filmed video, where the subject walks off the middle.
     pub fn with_aim(mut self, on: bool) -> Self {
         self.aim = on;
+        self
+    }
+
+    /// A game's clip over the whole screen, following its subject, with a director who decides
+    /// how each second goes by. Cameras and hand-drawn looks keep their own.
+    pub fn with_full(mut self, on: bool) -> Self {
+        self.full = on;
         self
     }
 
@@ -1395,6 +1418,8 @@ impl Studio {
                 }
             }
             let shown = self.clip_words(video, words, &m, &opts.language, say);
+            // cut anew, staged anew: a longer cut played as it is lost what its director gave it
+            let m = self.directed(video, &shown, m, &opts.language, &missed, say);
             clip = self.make(video, &shown, &m, &clip.file)?;
         }
         Ok(Some(clip))
@@ -1745,6 +1770,244 @@ impl Studio {
             .collect()
     }
 
+    /// The clip as its director wants it played: when a stretch is sped up, played again or
+    /// held, its shots are joined into one video first, and everything after (captions,
+    /// framing, sounds) works on that one, in its time.
+    fn staged<'v>(
+        &self,
+        video: &'v Path,
+        layout: &Layout,
+        pieces: Vec<Vec<Segment>>,
+        tease: Option<Segment>,
+        words: Vec<Word>,
+        m: &Moment,
+    ) -> Result<Staged<'v>> {
+        use crate::edit::Cue;
+        use crate::stage;
+        use std::borrow::Cow;
+        let mut out = Staged {
+            video: Cow::Borrowed(video),
+            pieces,
+            tease,
+            words,
+            moment: Moment {
+                effects: m
+                    .effects
+                    .iter()
+                    .filter(|e| !stage::is_staging(&e.kind))
+                    .cloned()
+                    .collect(),
+                ..m.clone()
+            },
+            stage: stage::Stage::default(),
+            cues: Vec::new(),
+        };
+        if !layout.is_full() || !m.effects.iter().any(|e| stage::is_staging(&e.kind)) {
+            return Ok(out);
+        }
+        let lead = out.tease.as_ref().map_or(0.0, Segment::len);
+        let story: Vec<Segment> = out.pieces.iter().flatten().copied().collect();
+        let shots = stage::shots(&story, &m.effects, &out.words);
+        out.stage = stage::stage(&shots, &m.effects);
+        for n in out.stage.notes.iter_mut().chain(&mut out.stage.tags) {
+            n.from += lead;
+            n.to += lead;
+        }
+        for w in &mut out.stage.wide {
+            w.0 += lead;
+            w.1 += lead;
+        }
+        for l in &mut out.stage.looks {
+            l.0 += lead;
+            l.1 += lead;
+        }
+        out.cues
+            .extend(out.stage.notes.iter().map(|n| (n.from, Cue::Punch)));
+        out.cues
+            .extend(out.stage.tags.iter().map(|n| (n.from, Cue::Cut)));
+        if shots.iter().flatten().all(stage::Shot::plain) {
+            return Ok(out);
+        }
+        let mut all: Vec<stage::Shot> = Vec::new();
+        all.extend(out.tease.iter().map(|t| stage::Shot {
+            start: t.start,
+            end: t.end,
+            speed: 1.0,
+            hold: 0.0,
+            again: false,
+        }));
+        all.extend(shots.iter().flatten());
+        let reel = self.media.work_file("reel.mp4")?;
+        self.media.reel(video, &all, &reel)?;
+        let at = |t: f64| stage::clock(&shots, t).map(|c| c + lead);
+        out.words = stage::heard(&shots, &out.words);
+        for w in &mut out.words {
+            w.s += lead;
+            w.e += lead;
+        }
+        out.moment.effects = out
+            .moment
+            .effects
+            .iter()
+            .filter_map(|e| {
+                Some(crate::moment::Effect {
+                    at: at(e.at)?,
+                    until: e.until.and_then(at),
+                    ..e.clone()
+                })
+            })
+            .collect();
+        out.moment.punch = out
+            .moment
+            .punch
+            .take()
+            .and_then(|p| Some(crate::moment::Punch { at: at(p.at)?, ..p }));
+        // the story's parts, each in one piece of the joined video
+        let mut from = lead;
+        let mut shots = shots.iter();
+        out.pieces = out
+            .pieces
+            .iter()
+            .map(|part| {
+                part.iter()
+                    .filter_map(|_| {
+                        let len: f64 = shots.next()?.iter().map(stage::Shot::len).sum();
+                        let s = Segment {
+                            start: from,
+                            end: from + len,
+                        };
+                        from += len;
+                        Some(s)
+                    })
+                    .collect()
+            })
+            .collect();
+        out.tease = out.tease.map(|t| Segment {
+            start: 0.0,
+            end: t.len(),
+        });
+        out.video = Cow::Owned(reel);
+        Ok(out)
+    }
+
+    /// The director's look at a moment about to be cut: how each second of it should go by, what
+    /// to write on it, the title that makes people stay. No LLM or no answer: as it was.
+    pub fn directed(
+        &self,
+        video: &Path,
+        words: &[Word],
+        m: Moment,
+        language: &str,
+        missed: &str,
+        say: &dyn Fn(&str),
+    ) -> Moment {
+        let Some(llm) = self.llm.as_ref().filter(|_| {
+            self.full
+                && self.montage
+                && self.layout.stream.is_none()
+                && self.layout.template.is_none()
+        }) else {
+            return m;
+        };
+        let look = |times: &[f64]| -> Option<Vec<u8>> {
+            let sheet = self.media.work_file("stage.png").ok()?;
+            self.media.grid(video, times, 5, 384, 216, &sheet).ok()?;
+            fs::read(&sheet).ok()
+        };
+        let length = m.length();
+        let n = ((length / 1.5) as usize).clamp(12, 40);
+        let Some(png) = look(&Self::frame_times(&m, n)) else {
+            return m;
+        };
+        say(&format!(
+            "asking {} how to stage \"{}\"",
+            llm.name(),
+            m.hook
+        ));
+        let said: String = m
+            .segments
+            .iter()
+            .map(|s| words::timed(words, s.start, s.end))
+            .collect::<Vec<_>>()
+            .join("\n--- cut ---\n");
+        let viewer = prompt::missed_note(missed);
+        let mut note = viewer.clone();
+        let mut best: Option<(Moment, Vec<crate::moment::Effect>, crate::stage::Direction)> = None;
+        for _ in 0..2 {
+            let answer = llm.ask(
+                prompt::STAGE_SYSTEM,
+                &[
+                    Part::Png(png.clone()),
+                    Part::Text(prompt::stage_user(&m, &said, language) + &note),
+                ],
+            );
+            let Some(d) = answer.ok().and_then(|a| crate::stage::parse(&a)) else {
+                break;
+            };
+            let mut cut = m.clone();
+            trim(&mut cut.segments, d.start, d.end);
+            let asked = crate::stage::keep(d.effects.clone(), &cut.segments);
+            let played: f64 = crate::stage::shots(&cut.segments, &asked, words)
+                .iter()
+                .flatten()
+                .map(crate::stage::Shot::len)
+                .sum();
+            best = Some((cut, asked, d));
+            if played <= STAGED_MOST {
+                break;
+            }
+            note = viewer.clone() + &prompt::too_long(played);
+        }
+        let Some((mut better, mut asked, d)) = best else {
+            say("no staging: the answer couldn't be read");
+            return m;
+        };
+        // the instant to see again, to the fraction of a second: frames 1.5 s apart can't tell
+        for e in asked.iter_mut().filter(|e| e.kind == "replay") {
+            let (a, b) = (e.at - 2.0, e.until.unwrap_or(e.at) + 2.0);
+            let step = ((b - a) / 30.0).max(0.2);
+            let times: Vec<f64> = (0..30)
+                .map(|k| (a + step * f64::from(k)).max(0.0))
+                .take_while(|t| *t <= b)
+                .collect();
+            let Some(png) = look(&times) else { continue };
+            let pinned = llm
+                .ask(
+                    prompt::PIN_SYSTEM,
+                    &[Part::Png(png), Part::Text(prompt::pin_user(&d.why))],
+                )
+                .ok()
+                .and_then(|a| crate::stage::parse_pin(&a));
+            match pinned {
+                Some(Some((from, to, x))) if to - from >= 0.4 && from >= a && to <= b + 0.3 => {
+                    (e.at, e.until, e.x) = (from, Some(to), x);
+                }
+                // nothing to see again there after all
+                Some(None) => e.until = None,
+                _ => {}
+            }
+        }
+        asked.retain(|e| e.kind != "replay" || e.until.is_some());
+        better
+            .effects
+            .retain(|e| !crate::stage::is_staging(&e.kind));
+        better.effects.append(&mut asked);
+        if !d.title.is_empty() && d.title.chars().count() <= 60 {
+            better.hook = d.title.clone();
+        }
+        self.events.moment(
+            "staged",
+            by::DIRECTOR,
+            &self.agent(),
+            &better,
+            serde_json::json!({
+                "why": d.why,
+                "effects": better.effects.iter().map(|e| &e.kind).collect::<Vec<_>>(),
+            }),
+        );
+        better
+    }
+
     /// The edit around the cut: punch ins between cuts, the face big where it reacts, the
     /// game brightened if dark, and the sounds. `beats` gains the reactions seen.
     #[allow(clippy::too_many_arguments)]
@@ -1758,6 +2021,7 @@ impl Studio {
         beats: &mut Vec<crate::template::Beat>,
         m: &Moment,
         words: &[Word],
+        staged: &[(f64, crate::edit::Cue)],
     ) -> crate::edit::Montage {
         use crate::edit::Cue;
         let length: f64 = played.iter().map(Segment::len).sum();
@@ -1837,6 +2101,7 @@ impl Studio {
             Some(kit) => {
                 let mut cues: Vec<(f64, Cue)> = vec![(0.05, Cue::Open)];
                 cues.extend(story_cuts.iter().map(|&c| (c, Cue::Cut)));
+                cues.extend(staged);
                 for b in beats.iter() {
                     let cue = match b.kind.as_str() {
                         "zoom" => Cue::Peak,
@@ -2238,6 +2503,12 @@ impl Studio {
             fs::create_dir_all(dir).map_err(|e| Error::write(dir, e))?;
         }
         let layout = self.clip_layout(video, &segments)?;
+        let layout =
+            if self.full && self.montage && layout.stream.is_none() && layout.template.is_none() {
+                std::borrow::Cow::Owned(layout.into_owned().staged())
+            } else {
+                layout
+            };
         let segments = self.keep_to_one_scene(video, &layout, segments);
         // the dead air between lines cut, never at a peak or under the game's noise; where the
         // story's own parts meet is a cut the edit marks (a sound), not where a pause went
@@ -2246,11 +2517,21 @@ impl Studio {
         } else {
             segments.iter().map(|s| vec![*s]).collect()
         };
+        let tease = m.tease.and_then(|t| teaser(t, &segments));
+        let Staged {
+            video: source,
+            pieces,
+            tease,
+            words,
+            moment: played_as,
+            stage,
+            cues,
+        } = self.staged(video, &layout, pieces, tease, words, m)?;
+        let (video, asked, m) = (&*source, m, &played_as);
         let story: Vec<Segment> = pieces.iter().flatten().copied().collect();
         let mut beats = crate::template::beats(&m.effects, &story);
         // the peak first, then the story from its setup: the effects move on with the story
         let mut played = story.clone();
-        let tease = m.tease.and_then(|t| teaser(t, &segments));
         if let Some(t) = &tease {
             for b in &mut beats {
                 b.from += t.len();
@@ -2258,6 +2539,15 @@ impl Studio {
             }
             played.insert(0, *t);
         }
+        // the instant seen again is seen closer
+        beats.extend(stage.tags.iter().filter(|t| t.text == "REPLAY").map(|t| {
+            crate::template::Beat {
+                kind: "zoom".into(),
+                from: t.from,
+                to: t.to,
+                size: 0.0,
+            }
+        }));
         let montage = if self.montage {
             self.montage(
                 video,
@@ -2268,19 +2558,23 @@ impl Studio {
                 &mut beats,
                 m,
                 &words,
+                &cues,
             )
         } else {
             crate::edit::Montage::default()
         };
         // the punch line in clip time: in the first part that says it, past the opening peak
-        let kept = crate::moment::keep_punch(m.punch.clone(), &segments);
+        let kept = crate::moment::keep_punch(m.punch.clone(), &story);
         // a filmed video: the slice follows its subject, and is taller for it
-        let aim = if self.aim && layout.stream.is_none() && layout.template.is_none() {
+        let follow =
+            (self.aim && layout.stream.is_none() && layout.template.is_none()) || layout.is_full();
+        let aim = if follow {
             self.aim_at(video, &played, &|_| {})
         } else {
             Vec::new()
         };
-        let layout = if aim.is_empty() {
+        let aim = crate::stage::looking(aim, &stage.looks);
+        let layout = if aim.is_empty() || layout.is_full() {
             layout
         } else {
             std::borrow::Cow::Owned(Layout {
@@ -2310,6 +2604,7 @@ impl Studio {
             punch.as_ref(),
             &m.keywords,
             &aim,
+            &stage,
             out,
         )?;
         let seconds = self.media.duration(out)?;
@@ -2318,8 +2613,8 @@ impl Studio {
             seconds,
             moment: Moment {
                 segments,
-                tease: tease.map(|_| m.tease).unwrap_or_default(),
-                ..m.clone()
+                tease: tease.map(|_| asked.tease).unwrap_or_default(),
+                ..asked.clone()
             },
         })
     }
@@ -2377,6 +2672,7 @@ impl Studio {
             self.events
                 .moment("making", by::EDIT, "", &m, serde_json::json!({}));
             let shown = self.clip_words(video, &words, &m, &opts.language, say);
+            let m = self.directed(video, &shown, m, &opts.language, "", say);
             let clip = self.make(video, &shown, &m, &file)?;
             // a viewer who never saw the stream watches it before it is kept
             let Some(clip) = self.viewed(video, &words, &notes, clip, opts, say)? else {
@@ -2493,6 +2789,31 @@ fn parse_face(answer: &str) -> Option<[f64; 2]> {
 
 /// A look at the frames every this many seconds of the clip, to follow its subject.
 const AIM_EVERY: f64 = 1.5;
+/// A clip is never cut under this by its director.
+const SHORTEST: f64 = 12.0;
+/// Played longer than this, its director is asked once more to tighten it.
+const STAGED_MOST: f64 = 31.0;
+
+/// The clip opening later and ending earlier, never under [`SHORTEST`].
+fn trim(segments: &mut [Segment], start: Option<f64>, end: Option<f64>) {
+    let length = |s: &[Segment]| s.iter().map(Segment::len).sum::<f64>();
+    let all = length(segments);
+    if let (Some(start), Some(first)) = (start, segments.first_mut())
+        && start > first.start
+        && first.end - start > 3.0
+        && all - (start - first.start) >= SHORTEST
+    {
+        first.start = start;
+    }
+    let all = length(segments);
+    if let (Some(end), Some(last)) = (end, segments.last_mut())
+        && end < last.end
+        && end - last.start > 3.0
+        && all - (last.end - end) >= SHORTEST
+    {
+        last.end = end;
+    }
+}
 /// Frames in one look at most: past it, further apart.
 const AIM_MOST: usize = 36;
 /// How much taller than a full-width 16:9 band a followed subject's slice is: about half the

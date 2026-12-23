@@ -106,6 +106,17 @@ impl Stream {
     }
 }
 
+/// Full screen: how tall the game is, from the top. What is under it is where TikTok writes the
+/// account's name and the description: only the blur goes there, and four tenths of the
+/// picture's width show rather than three.
+const FULL_GAME: u32 = 1560;
+/// Full screen: the captions' height from the bottom, low on the game.
+const FULL_CAPTIONS: u32 = 450;
+/// Full screen: where the title starts, under TikTok's own tabs.
+const FULL_TITLE: u32 = 250;
+/// Full screen: how long the title stays. Read twice, then the picture is free.
+pub const TITLE_STAYS: f64 = 3.4;
+
 /// Under this, TikTok writes the account's name and the description over the video.
 const CLEAR_BOTTOM: u32 = 420;
 
@@ -145,6 +156,10 @@ pub struct Layout {
     /// first two seconds; the action sits in the middle of the picture, the sides can go. At
     /// 1.4 it still left more of the screen to the blur than to the game.
     pub zoom: f64,
+    /// The game fills the whole screen, a third of its width showing, and the title leaves
+    /// after a few seconds. Over 70 clips of a real page, 69 lost their viewers in the first
+    /// two seconds, all with the same blurred band and fixed title.
+    pub full: bool,
     /// The cameras on top (a stream, a duel between creators).
     pub stream: Option<Stream>,
     /// A look drawn by hand: wins over `stream` and the usual look.
@@ -164,6 +179,7 @@ impl Default for Layout {
             highlight: "&H0AD6FF&".into(),
             uppercase: true,
             zoom: 1.75,
+            full: false,
             stream: None,
             template: None,
         }
@@ -175,6 +191,21 @@ impl Layout {
     fn band(&self) -> u32 {
         let band = (f64::from(self.width) * 9.0 / 16.0 * self.zoom.max(1.0)) as u32;
         band.min(self.height) / 2 * 2
+    }
+
+    /// The usual look made full screen: the title is there for a few seconds only, and bigger.
+    pub fn staged(mut self) -> Self {
+        self.full = true;
+        self.hook_size = 78;
+        self.hook_line = 118;
+        self.hook_wrap = 20;
+        self.caption_size = 84;
+        self
+    }
+
+    /// Full screen: cameras and hand-drawn looks have their own places.
+    pub fn is_full(&self) -> bool {
+        self.full && self.stream.is_none() && self.template.is_none()
     }
 
     fn band_top(&self) -> u32 {
@@ -189,6 +220,9 @@ impl Layout {
         }
         if self.stream.is_some() {
             return 330;
+        }
+        if self.is_full() {
+            return FULL_CAPTIONS;
         }
         (self.height - (self.band_top() + self.band()))
             .saturating_sub(260)
@@ -339,7 +373,10 @@ pub fn caption_steps(words: &[Word], segments: &[Segment], layout: &Layout) -> V
     for seg in segments {
         let ws: Vec<&Word> = words
             .iter()
-            .filter(|w| w.s >= seg.start - 0.05 && w.e <= seg.end + 0.05)
+            .filter(|w| {
+                // a transcript holds the last word over the silence: it was said all the same
+                w.s >= seg.start - 0.05 && (w.e <= seg.end + 0.05 || seg.end - w.s >= 0.25)
+            })
             .collect();
         let mut chunks: Vec<Vec<&Word>> = Vec::new();
         let mut cur: Vec<&Word> = Vec::new();
@@ -440,6 +477,9 @@ pub fn punch_event(p: &PunchShown, layout: &Layout, style: &str) -> String {
     let x = layout.width / 2;
     let y = if layout.stream.is_some() || layout.template.is_some() {
         layout.height * 58 / 100
+    } else if layout.is_full() {
+        // over the action, not on it: a third-person game has its hero in the lower half
+        layout.height * 33 / 100
     } else {
         layout.band_top() + layout.band() / 2
     };
@@ -449,6 +489,39 @@ pub fn punch_event(p: &PunchShown, layout: &Layout, style: &str) -> String {
         ass_time(p.at),
         ass_time(p.until),
         lines.join("\\N"),
+    )
+}
+
+/// A comment on the picture: black on a yellow sticker, a little askew, two lines at most.
+pub fn note_event(n: &crate::stage::Shown, layout: &Layout, askew: i32) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for w in ass_escape(&n.text).split_whitespace() {
+        match lines.last_mut() {
+            Some(l) if l.chars().count() + 1 + w.chars().count() <= 19 => {
+                l.push(' ');
+                l.push_str(w);
+            }
+            _ => lines.push(w.to_owned()),
+        }
+    }
+    format!(
+        "Dialogue: 2,{},{},Note,,0,0,0,,{{\\an5\\pos({x},{y})\\frz{askew}\\fscx60\\fscy60\\t(0,110,\\fscx106\\fscy106)\\t(110,190,\\fscx100\\fscy100)\\fad(20,120)}}{}",
+        ass_time(n.from),
+        ass_time(n.to),
+        lines.join("\\N"),
+        x = layout.width / 2,
+        y = layout.height * 21 / 100,
+    )
+}
+
+/// "REPLAY" or "x4" in the corner while time is bent.
+pub fn tag_event(n: &crate::stage::Shown, layout: &Layout) -> String {
+    format!(
+        "Dialogue: 2,{},{},Tag,,0,0,0,,{{\\an4\\pos(70,{y})\\fad(60,60)}}{}",
+        ass_time(n.from),
+        ass_time(n.to),
+        ass_escape(&n.text),
+        y = layout.height * 11 / 100,
     )
 }
 
@@ -484,7 +557,9 @@ pub fn ass_file(events: &[String], layout: &Layout) -> String {
     format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\n\n[V4+ Styles]\n\
          Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: Cap,{FONT_FAMILY},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,6,2,2,60,60,{margin},1\n\n\
+         Style: Cap,{FONT_FAMILY},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,6,2,2,60,60,{margin},1\n\
+         Style: Note,{FONT_FAMILY},92,&H00101010,&H00101010,&H0042DCFF,&H0042DCFF,1,0,0,0,100,100,0,0,3,16,0,5,60,60,0,1\n\
+         Style: Tag,{FONT_FAMILY},80,&H00FFFFFF,&H00FFFFFF,&H002A2AE0,&H002A2AE0,1,0,0,0,100,100,1,0,3,12,0,4,60,60,0,1\n\n\
          [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n{events}\n",
         w = layout.width,
         h = layout.height,
@@ -543,7 +618,11 @@ pub fn filtergraph(
         return g;
     }
     g.push_str(&joined(segments));
-    g.push_str(&format!(
+    let full = layout.is_full();
+    if full {
+        full_picture(&mut g, layout, moves);
+    } else {
+        g.push_str(&format!(
         "[vc]{lift}split=2[bgsrc][fgsrc];\
          [bgsrc]scale={q}:{qh}:force_original_aspect_ratio=increase,crop={q}:{qh},boxblur=8:2,eq=brightness=-0.12,scale={w}:{h}[bg];\
          [fgsrc]scale={zw}:{band}:force_original_aspect_ratio=increase,crop={w}:{band}{aim}{push}[fg];\
@@ -556,13 +635,23 @@ pub fn filtergraph(
         qh = h / 4,
         zw = ((f64::from(w) * layout.zoom.max(1.0)) as u32) / 2 * 2,
     ));
+    }
     let fonts_dir = escape_path(font.parent().unwrap_or(Path::new(".")));
     let font = escape_path(font);
     let lines = hook_files.len() as u32;
-    let hook_top = top.saturating_sub(70 + lines * layout.hook_line);
+    let hook_top = if full {
+        FULL_TITLE
+    } else {
+        top.saturating_sub(70 + lines * layout.hook_line)
+    };
+    let stays = if full {
+        format!(":enable='lt(t,{TITLE_STAYS})'")
+    } else {
+        String::new()
+    };
     for (i, f) in hook_files.iter().enumerate() {
         g.push_str(&format!(
-            ",drawtext=fontfile='{font}':textfile='{}':fontsize={}:fontcolor=black:box=1:boxcolor=white:boxborderw=18:x=(w-text_w)/2:y={}",
+            ",drawtext=fontfile='{font}':textfile='{}':fontsize={}:fontcolor=black:box=1:boxcolor=white:boxborderw=18:x=(w-text_w)/2:y={}{stays}",
             escape_path(f.as_ref()),
             layout.hook_size,
             hook_top + i as u32 * layout.hook_line
@@ -577,6 +666,54 @@ pub fn filtergraph(
     g.push_str(",fps=30,format=yuv420p[v];");
     mix(&mut g, moves, 0.0);
     g
+}
+
+/// How much taller than a full-width band a wide shot is: most of the picture's width shows.
+const WIDE_ZOOM: f64 = 1.25;
+
+/// The game over the whole screen, the slice following its subject; where the stage goes wide,
+/// the usual band over its own blur instead.
+fn full_picture(g: &mut String, layout: &Layout, moves: &Moves) {
+    let (w, h) = (layout.width, layout.height);
+    let band = ((f64::from(w) * 9.0 / 16.0 * WIDE_ZOOM) as u32) / 2 * 2;
+    let top = (h - band) / 2;
+    let wide: Vec<String> = moves
+        .stage
+        .wide
+        .iter()
+        .map(|(a, b)| format!("between(t,{a:.2},{b:.2})"))
+        .collect();
+    let game = FULL_GAME * h / 1920 / 2 * 2;
+    let slice = format!(
+        "scale=-2:{game}:flags=lanczos,crop={w}:{game}{}{}",
+        aim(moves.aim),
+        push(moves, w, game)
+    );
+    let blur = format!(
+        "scale={q}:{qh}:force_original_aspect_ratio=increase,crop={q}:{qh},boxblur=8:2,eq=brightness=-0.12,scale={w}:{h}",
+        q = w / 4,
+        qh = h / 4,
+    );
+    if wide.is_empty() {
+        g.push_str(&format!(
+            "[vc]{}split=2[bgsrc][fullsrc];[bgsrc]{blur}[bg];[fullsrc]{slice}[full];[bg][full]overlay=0:0{}",
+            lift(moves),
+            shake(moves, w, h)
+        ));
+        return;
+    }
+    g.push_str(&format!(
+        "[vc]{lift}split=3[bgsrc][fgsrc][fullsrc];\
+         [bgsrc]{blur}[bg];\
+         [fgsrc]scale={zw}:{band}:force_original_aspect_ratio=increase,crop={w}:{band}[fg];\
+         [bg][fg]overlay=0:{top}[band];\
+         [fullsrc]{slice}[full];\
+         [band][full]overlay=0:0:enable='not({on})'{shake}",
+        lift = lift(moves),
+        zw = ((f64::from(w) * WIDE_ZOOM) as u32) / 2 * 2,
+        on = wide.join("+"),
+        shake = shake(moves, w, h),
+    ));
 }
 
 /// The slice's left edge following the subject: its place drawn between the looks, kept
@@ -613,7 +750,16 @@ pub struct Moves<'a> {
     /// Where the subject is across the frame along the clip (clip time, 0 left to 1 right):
     /// the slice follows it. Empty: the middle.
     pub aim: &'a [(f64, f64)],
+    /// The comments, and where a full-screen clip goes wide.
+    pub stage: &'a crate::stage::Stage,
 }
+
+static NO_STAGE: crate::stage::Stage = crate::stage::Stage {
+    notes: Vec::new(),
+    tags: Vec::new(),
+    wide: Vec::new(),
+    looks: Vec::new(),
+};
 
 static NO_MONTAGE: crate::edit::Montage = crate::edit::Montage {
     punch_ins: Vec::new(),
@@ -627,6 +773,7 @@ impl Default for Moves<'_> {
             beats: &[],
             montage: &NO_MONTAGE,
             aim: &[],
+            stage: &NO_STAGE,
         }
     }
 }
@@ -1095,6 +1242,7 @@ mod tests {
             beats: &beats,
             montage: &montage,
             aim: &[],
+            stage: &NO_STAGE,
         };
         assert_eq!(
             closeness(&moves).as_deref(),
@@ -1124,6 +1272,42 @@ mod tests {
         );
         assert!(g.contains("[main][sx0]amix=inputs=2:duration=first:normalize=0,alimiter"));
         assert!(g.ends_with("[aout]"));
+    }
+
+    #[test]
+    fn full_screen_the_title_leaves_and_a_wide_shot_shows_the_whole_width() {
+        let layout = Layout::default().staged();
+        let segs = [Segment {
+            start: 0.0,
+            end: 20.0,
+        }];
+        let stage = crate::stage::Stage {
+            wide: vec![(5.0, 7.0)],
+            ..Default::default()
+        };
+        let graph = |stage: &crate::stage::Stage| {
+            filtergraph(
+                &segs,
+                &[std::path::PathBuf::from("/w/hook0.txt")],
+                None,
+                Path::new("/f/font.ttf"),
+                &layout,
+                None,
+                &Moves {
+                    stage,
+                    ..Moves::default()
+                },
+            )
+        };
+        let g = graph(&crate::stage::Stage::default());
+        assert!(g.contains("crop=1080:1560"), "{g}");
+        assert!(g.contains(":enable='lt(t,3.4)'"), "{g}");
+        let g = graph(&stage);
+        assert!(g.contains("enable='not(between(t,5.00,7.00))'"), "{g}");
+        // cameras on top keep their own places
+        let mut cams = Layout::default().staged();
+        cams.stream = Some(Stream::new([0.7, 0.0, 0.3, 0.3], "x", None).unwrap());
+        assert!(!cams.is_full());
     }
 
     #[test]

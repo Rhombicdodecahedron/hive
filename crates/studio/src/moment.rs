@@ -104,6 +104,7 @@ pub fn keep_punch(p: Option<Punch>, segments: &[Segment]) -> Option<Punch> {
 
 /// An effect at a time of the source: "zoom" (a slow push in on the peak), "cam" (the
 /// streamer's camera big while they react) or "scare" (a shake and a flash, on a jump scare).
+/// The director's ("fast", "replay", "freeze", "note", "wide") are played by `stage.rs`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Effect {
     pub kind: String,
@@ -114,6 +115,15 @@ pub struct Effect {
     /// A face shown big: how tall, as a share of the screen (0.35 to 0.95); None: 0.75.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<f64>,
+    /// A "note": what is written on the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// A "fast" stretch: how many times faster.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f64>,
+    /// A "replay": where across the picture the instant is, 0 left to 1 right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
 }
 
 /// The effects kept: known kinds, inside the clip's parts, four at most, and a camera shown big
@@ -312,6 +322,9 @@ pub fn parse_story(answer: &str) -> Option<Story> {
                         at,
                         until: None,
                         size: None,
+                        text: None,
+                        speed: None,
+                        x: None,
                     });
                 }
                 l
@@ -753,6 +766,9 @@ fn effects(list: &[Value]) -> Vec<Effect> {
                 at: time(e.get("at")?)?,
                 until: e.get("until").and_then(time),
                 size: e.get("size").and_then(Value::as_f64),
+                text: None,
+                speed: None,
+                x: None,
             })
         })
         .collect()
@@ -771,7 +787,7 @@ fn segment(v: &Value) -> Option<Segment> {
     Some(Segment { start, end })
 }
 
-fn time(v: &Value) -> Option<f64> {
+pub(crate) fn time(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => parse_clock(s),

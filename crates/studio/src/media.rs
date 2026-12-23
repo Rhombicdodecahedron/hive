@@ -461,6 +461,61 @@ impl Media {
     }
 
     /// Cut, stack and caption the parts into a 1080×1920 clip.
+    /// The clip's shots joined into one video, each at its own speed: the rest of the edit then
+    /// works on it as on any video, in the clip's own time.
+    pub fn reel(&self, video: &Path, shots: &[crate::stage::Shot], out: &Path) -> Result<()> {
+        let mut cmd = Command::new(&self.ffmpeg);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
+        let mut g = String::new();
+        for (k, s) in shots.iter().enumerate() {
+            cmd.args([
+                "-ss",
+                &format!("{:.3}", s.start),
+                "-t",
+                &format!("{:.3}", s.end - s.start),
+                "-i",
+            ])
+            .arg(video);
+            let sound = if s.again {
+                // slowed as a tape is: lower too
+                format!(
+                    "asetrate={:.0},aresample=48000,volume=0.8",
+                    48000.0 * s.speed
+                )
+            } else if s.speed > 1.0 {
+                let mut left = s.speed;
+                let mut chain = Vec::new();
+                while left > 2.0 {
+                    chain.push("atempo=2.0".to_owned());
+                    left /= 2.0;
+                }
+                chain.push(format!("atempo={left:.3}"));
+                format!("{},volume=0.45", chain.join(","))
+            } else {
+                "anull".to_owned()
+            };
+            g.push_str(&format!(
+                "[{k}:v]setpts=(PTS-STARTPTS)/{sp},fps=30,scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1,tpad=stop_mode=clone:stop_duration={pad:.3},trim=duration={len:.3}[v{k}];\
+                 [{k}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,{sound},afade=t=in:d=0.03,apad,atrim=duration={len:.3}[a{k}];",
+                sp = s.speed,
+                pad = s.hold + 0.5,
+                len = s.len(),
+            ));
+        }
+        for k in 0..shots.len() {
+            g.push_str(&format!("[v{k}][a{k}]"));
+        }
+        g.push_str(&format!("concat=n={}:v=1:a=1[v][a]", shots.len()));
+        cmd.args(["-filter_complex", &g, "-map", "[v]", "-map", "[a]"])
+            .args([
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p",
+                "-g", "30", "-c:a", "aac", "-b:a", "192k",
+            ])
+            .arg(out);
+        self.run("ffmpeg", &mut cmd)?;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &self,
@@ -474,6 +529,7 @@ impl Media {
         punch: Option<&render::PunchShown>,
         keywords: &[String],
         aim: &[(f64, f64)],
+        stage: &crate::stage::Stage,
         out: &Path,
     ) -> Result<()> {
         if segments.is_empty() {
@@ -514,6 +570,22 @@ impl Media {
         if let Some(p) = punch {
             events.push(render::punch_event(p, layout, "Cap"));
         }
+        // a comment waits for the title to leave and never covers the punch line
+        for (i, n) in stage.notes.iter().enumerate() {
+            let mut n = n.clone();
+            if layout.is_full() {
+                n.from = n.from.max(render::TITLE_STAYS + 0.05);
+            }
+            if n.to - n.from < 0.8 || punch.is_some_and(|p| n.from < p.until && n.to > p.at) {
+                continue;
+            }
+            events.push(render::note_event(
+                &n,
+                layout,
+                if i % 2 == 0 { 2 } else { -2 },
+            ));
+        }
+        events.extend(stage.tags.iter().map(|n| render::tag_event(n, layout)));
         let subs = if events.is_empty() {
             None
         } else {
@@ -631,6 +703,7 @@ impl Media {
                     beats,
                     montage,
                     aim,
+                    stage,
                 },
             ),
         };

@@ -507,6 +507,7 @@ pub fn graph(
         beats: &[],
         montage,
         aim: &[],
+        ..crate::render::Moves::default()
     };
     let cuts: &[f64] = if t.cuts == "none" { &[] } else { cuts };
     let videos: Vec<&Zone> = t.zones.iter().filter(|z| z.picture.is_none()).collect();
@@ -1282,6 +1283,9 @@ mod tests {
             at,
             until,
             size: None,
+            text: None,
+            speed: None,
+            x: None,
         };
         let b = super::beats(
             &[

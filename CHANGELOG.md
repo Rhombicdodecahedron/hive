@@ -3,6 +3,18 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.30.0 (2026-12-23)
+
+- A director stages each game clip (`stage.rs`): dead stretches sped up, the instant worth
+  seeing twice played again slowly, the picture held on a surprise, short comments on screen,
+  a title that leaves the outcome open, a later start and an earlier end. Clips last 18 to 28 s.
+  On a real page most viewers left in the first two seconds, whatever the clip.
+- A game without a camera fills the screen down to where TikTok writes the description, the
+  picture following the action; the title leaves after 3.4 s. Cameras and templates keep
+  their look.
+- `hive clips remake --direct` stages clips already made.
+- A pause after a little word ("du mal à… courir") no longer ends a sentence.
+
 ## 0.29.1 (2026-12-22)
 
 - Of a clip's first cut and its recut, the one its viewer liked more goes out: a recut at 6/10
