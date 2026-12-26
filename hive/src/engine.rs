@@ -321,9 +321,14 @@ impl Hive {
         say("starting the UI server");
         let mut session = Session::start(dev.clone()).map_err(|e| (e, none.clone()))?;
         let mut tiktok = TikTok::new(&mut session, dev, &self.app, say).with_cancel(cancel.clone());
-        tiktok
-            .open_on(&post.account)
-            .map_err(|e| (e, none.clone()))?;
+        let stamp = Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
+        if let Err(e) = tiktok.open_on(&post.account) {
+            if !matches!(e, Error::NotOnPhone { .. } | Error::Cancelled) && !e.is_waiting() {
+                let xml = tiktok.screen_xml();
+                self.keep_wrong_screen(dev.serial(), &stamp, xml, say);
+            }
+            return Err((e, none));
+        }
         // a new account scrolls a while before its video, and again after: how a person posts
         let mut scrolled = Vec::new();
         if let Some(plan) = around {
@@ -333,7 +338,6 @@ impl Hive {
                 Err(e) => scrolled.push(format!("the scroll before stopped: {e}")),
             }
         }
-        let stamp = Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
         let (kind, files): (GalleryKind, Vec<&std::path::Path>) = match &post.media {
             Media::Video { file } => (GalleryKind::Video, vec![file.as_path()]),
             Media::Slideshow { images } => (
@@ -347,6 +351,22 @@ impl Hive {
         }
         let mut tiktok = TikTok::new(&mut session, dev, &self.app, say).with_cancel(cancel.clone());
         let mut result = tiktok.publish_here(post);
+        // TikTok got stuck on the way and Post was never tapped: nothing is out, so the same post
+        // is made once more from a fresh start before anyone is asked to finish it by hand
+        if !post.draft && again_is_safe(&result) {
+            let why = match &result {
+                Ok(r) => r.problems.join("; "),
+                Err(e) => e.to_string(),
+            };
+            let xml = tiktok.screen_xml();
+            drop(tiktok);
+            self.keep_wrong_screen(dev.serial(), &stamp, xml, say);
+            say(&format!("{why}: nothing was posted, starting over once"));
+            tiktok = TikTok::new(&mut session, dev, &self.app, say).with_cancel(cancel.clone());
+            result = tiktok
+                .start_over(&post.account)
+                .and_then(|()| tiktok.publish_here(post));
+        }
         if let (Some(plan), Ok(report)) = (around, result.as_mut())
             && report.posted
         {
@@ -357,15 +377,28 @@ impl Hive {
             }
         }
         // what the phone showed when a step went wrong: what fixing it starts from
-        if result.as_ref().map_or(true, |r| !r.problems.is_empty())
-            && let Ok(xml) = tiktok.screen_xml()
-            && let Some(path) = self.keep_screen(dev.serial(), &stamp, &xml)
-        {
-            say(&format!("the phone's screen is kept in {}", path.display()));
+        if result.as_ref().map_or(true, |r| !r.problems.is_empty()) {
+            let xml = tiktok.screen_xml();
+            drop(tiktok);
+            self.keep_wrong_screen(dev.serial(), &format!("{stamp}-end"), xml, say);
         }
         match result {
             Ok(report) => Ok((report, pushed)),
             Err(e) => Err((e, pushed)),
+        }
+    }
+
+    fn keep_wrong_screen(
+        &self,
+        serial: &Serial,
+        stamp: &str,
+        xml: Result<String, Error>,
+        say: &mut dyn FnMut(&str),
+    ) {
+        if let Ok(xml) = xml
+            && let Some(path) = self.keep_screen(serial, stamp, &xml)
+        {
+            say(&format!("the phone's screen is kept in {}", path.display()));
         }
     }
 
@@ -930,6 +963,16 @@ mod hand_tests {
     }
 }
 
+/// Whether a post that went wrong can be made again without any chance of being out twice: Post
+/// was never tapped, and the phone and the account are still there. (`publish_here` never errors
+/// once Post is tapped: it reports it.)
+fn again_is_safe(result: &Result<PostReport, Error>) -> bool {
+    match result {
+        Ok(r) => !r.posted && !r.tapped && !r.problems.is_empty(),
+        Err(e) => !e.is_waiting() && !matches!(e, Error::Cancelled | Error::NotOnPhone { .. }),
+    }
+}
+
 /// What a screen is made of, without what moves on its own: the elements' kinds, ids and
 /// words, the status bar and clock left out, numbers blurred (a counter, a video's time).
 fn screen_print(xml: &str) -> String {
@@ -964,7 +1007,22 @@ fn screen_print(xml: &str) -> String {
 
 #[cfg(test)]
 mod screen_tests {
-    use super::screen_print;
+    use super::{Error, PostReport, again_is_safe, screen_print};
+
+    #[test]
+    fn a_post_is_made_again_only_when_post_was_never_tapped() {
+        let stuck = PostReport {
+            problems: vec!["the editor's Next button wasn't there".into()],
+            ..PostReport::default()
+        };
+        assert!(again_is_safe(&Ok(stuck.clone())));
+        assert!(!again_is_safe(&Ok(PostReport {
+            tapped: true,
+            ..stuck
+        })));
+        assert!(again_is_safe(&Err(Error::Ui("stale element".into()))));
+        assert!(!again_is_safe(&Err(Error::Cancelled)));
+    }
 
     #[test]
     fn a_screen_is_the_same_while_only_numbers_and_the_status_bar_move() {

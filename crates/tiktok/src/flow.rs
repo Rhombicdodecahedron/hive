@@ -478,8 +478,17 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     fn profile_top(&mut self, restart: bool) -> Result<Option<(ElementId, String)>> {
         let t = self.app.timeouts.clone();
         let mut tab = self.find1(&self.app.profile.tab.clone(), t.switch)?;
-        if tab.is_none() && restart {
-            self.restart()?;
+        // stuck elsewhere: restarted; still covered (a pop-up at launch): back, then once more
+        for back in [false, true, false] {
+            if tab.is_some() || !restart {
+                break;
+            }
+            if back {
+                self.ui.key(keycode::BACK)?;
+                self.launch()?;
+            } else {
+                self.restart()?;
+            }
             tab = self.find1(&self.app.profile.tab.clone(), t.launch)?;
         }
         let Some(tab) = tab else {
@@ -489,8 +498,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         };
         self.tap(&tab)?;
         for _ in 0..3 {
-            if let Some(label) = self.find1(&self.app.profile.account_label.clone(), t.field)? {
-                let text = label_handle(&self.ui.text(&label)?);
+            if let Some((label, text)) = self.account_label(t.field)? {
                 if self.app.is_placeholder(&text) {
                     return self.real_handle(label, text, restart);
                 }
@@ -508,6 +516,24 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             )?;
         }
         Ok(None)
+    }
+
+    /// The profile's "@handle" label and what it says, read again when the profile redraws it
+    /// between the find and the read (it does while it loads).
+    fn account_label(&mut self, timeout: f64) -> Result<Option<(ElementId, String)>> {
+        let mut last = None;
+        for _ in 0..REDRAWS {
+            let Some(label) = self.find1(&self.app.profile.account_label.clone(), timeout)? else {
+                return Ok(None);
+            };
+            match self.ui.text(&label) {
+                Ok(text) => return Ok(Some((label, label_handle(&text)))),
+                Err(e) if e.is_waiting() => return Err(e),
+                Err(e) => last = Some(e),
+            }
+            thread::sleep(POLL);
+        }
+        Err(last.unwrap_or_else(|| Error::App("the profile didn't settle".into())))
     }
 
     /// TikTok labels the profile "@user" and digits now and then (often right after a switch)
@@ -536,9 +562,8 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 Direction::Down,
             )?;
             thread::sleep(Duration::from_millis(1500));
-            if let Some(l) = self.find1(&self.app.profile.account_label.clone(), t.field)? {
-                label = l;
-                text = label_handle(&self.ui.text(&label)?);
+            if let Some(read) = self.account_label(t.field)? {
+                (label, text) = read;
                 if !self.app.is_placeholder(&text) {
                     return Ok(Some((label, text)));
                 }
@@ -2713,6 +2738,8 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 .push("TikTok's Post button wasn't there: tap it yourself".into());
             return Ok(());
         };
+        // before the tap: an error on the way back doesn't say the tap didn't land
+        report.tapped = true;
         self.tap(&button)?;
         if self.posted_after(&post, t.posted)? {
             report.posted = true;
@@ -2734,6 +2761,12 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     /// Open TikTok on `handle` (see [`TikTok::switch_to`]).
     pub fn open_on(&mut self, handle: &Handle) -> Result<()> {
         self.launch()?;
+        self.switch_to(handle)
+    }
+
+    /// Drop the half-made post on the screen and open TikTok on `handle` again.
+    pub fn start_over(&mut self, handle: &Handle) -> Result<()> {
+        self.restart()?;
         self.switch_to(handle)
     }
 

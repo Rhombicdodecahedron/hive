@@ -113,6 +113,10 @@ pub struct Post {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostReport {
     pub posted: bool,
+    /// Post was tapped, whatever came of it. False with `posted` false: nothing can be out, so
+    /// making the post again can't make it twice.
+    #[serde(default)]
+    pub tapped: bool,
     pub problems: Vec<String>,
     pub notes: Vec<String>,
     /// The sound TikTok used, as it names it.

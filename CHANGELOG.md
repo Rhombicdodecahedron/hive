@@ -3,6 +3,16 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.30.1 (2026-12-27)
+
+- A post stuck on the way (no Next button, an editor that doesn't open, an element gone) is made
+  once more from a fresh TikTok, as long as Post was never tapped: nothing can go out twice.
+  Before, it was left on the phone for a person.
+- A post's report says whether Post was `tapped`.
+- "stale element reference" on the profile's handle: it is read again.
+- TikTok's tabs not found: a Back closes what covers them, then TikTok is restarted once more.
+- The phone's screen is kept when TikTok doesn't open on the account either.
+
 ## 0.30.0 (2026-12-23)
 
 - A director stages each game clip (`stage.rs`): dead stretches sped up, the instant worth

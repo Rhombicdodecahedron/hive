@@ -176,6 +176,14 @@ struct FakeTikTok {
     on_for_you: bool,
     liked: Vec<usize>,
     stray_at: Option<usize>,
+    /// How many reads of the profile label fail, the profile redrawn under them.
+    stale_labels: usize,
+    /// A pop-up over the tabs that a Back alone closes, however often TikTok restarts.
+    covered: bool,
+    /// The editor is stuck without its Next until TikTok is stopped (a count shared with the
+    /// device).
+    stuck_editor: bool,
+    stops: Rc<Cell<u32>>,
 }
 
 impl FakeTikTok {
@@ -256,6 +264,10 @@ impl FakeTikTok {
             on_for_you: false,
             liked: vec![],
             stray_at: None,
+            stale_labels: 0,
+            covered: false,
+            stuck_editor: false,
+            stops: Rc::new(Cell::new(0)),
         }
     }
 
@@ -365,10 +377,22 @@ impl Ui for FakeTikTok {
             }
             Selector::UiAutomator(s) => s.as_str(),
         };
+        if self.covered {
+            return Ok(vec![]);
+        }
+        if self.stuck_editor && self.stops.get() > 0 {
+            // restarted: TikTok opens on its home screen, the half-made post gone
+            self.stuck_editor = false;
+            self.screen = Screen::Home;
+            self.picked.clear();
+        }
         if within.is_some_and(|w| w.0 == "grid") && s.contains("android.widget.Button") {
             return Ok((0..self.gallery)
                 .map(|i| ElementId(format!("circle:{i}")))
                 .collect());
+        }
+        if self.stuck_editor && self.screen == Screen::Editor && s.contains("Next") {
+            return Ok(vec![]);
         }
         if self.text_open {
             return Ok(if s.contains("EditText") {
@@ -612,6 +636,10 @@ impl Ui for FakeTikTok {
     }
 
     fn text(&mut self, el: &ElementId) -> Result<String> {
+        if el.0 == "label" && self.stale_labels > 0 {
+            self.stale_labels -= 1;
+            return Err(Error::Ui("stale element reference".into()));
+        }
         Ok(match el.0.as_str() {
             // TikTok 47 draws an icon at the end of the label, read as U+FFFC
             "label" if self.placeholder > 0 => {
@@ -1098,7 +1126,9 @@ impl Ui for FakeTikTok {
     }
     fn key(&mut self, code: u32) -> Result<()> {
         if code == keycode::BACK {
-            if self.long_menu.is_some() {
+            if self.covered {
+                self.covered = false;
+            } else if self.long_menu.is_some() {
                 self.long_menu = None;
             } else if self.delete_dialog {
                 self.delete_dialog = false;
@@ -1245,6 +1275,8 @@ struct FakeDevice {
     /// The Text tool's look, shared with the pretend app: its style button is white at the
     /// spots hive reads only in the white box look (3).
     look: Rc<Cell<u8>>,
+    /// How many times TikTok was stopped, shared with the pretend app.
+    stops: Rc<Cell<u32>>,
 }
 
 impl Device for FakeDevice {
@@ -1253,6 +1285,9 @@ impl Device for FakeDevice {
     }
     fn shell(&self, script: &str) -> Result<String> {
         self.calls.borrow_mut().push(script.into());
+        if script.starts_with("am force-stop") {
+            self.stops.set(self.stops.get() + 1);
+        }
         if script.contains("accessibility_enabled 1") {
             self.revealed.set(true);
         }
@@ -1323,6 +1358,7 @@ fn device() -> FakeDevice {
         packages: String::new(),
         revealed: Rc::new(Cell::new(false)),
         look: Rc::new(Cell::new(0)),
+        stops: Rc::new(Cell::new(0)),
     }
 }
 
@@ -1395,6 +1431,50 @@ fn an_account_hidden_once_in_the_switcher_is_looked_for_again() {
         .switch_to(&Handle::new("pixelheist").unwrap())
         .unwrap();
     assert_eq!((ui.current.as_str(), ui.switches), ("pixelheist", 1));
+}
+
+#[test]
+fn a_profile_redrawn_under_the_read_is_read_again() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.stale_labels = 2;
+    let dev = device();
+    let mut say = |_: &str| {};
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&video("pixelheist"))
+        .unwrap();
+    assert!(report.posted && report.tapped, "{report:?}");
+}
+
+#[test]
+fn a_pop_up_over_the_tabs_that_a_restart_keeps_is_closed_with_back() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.covered = true;
+    let dev = device();
+    let mut say = |_: &str| {};
+    TikTok::new(&mut ui, &dev, &app, &mut say)
+        .open_on(&Handle::new("pixelheist").unwrap())
+        .unwrap();
+}
+
+#[test]
+fn a_stuck_editor_leaves_post_untapped_and_starting_over_posts_once() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.stuck_editor = true;
+    let dev = device();
+    ui.stops = dev.stops.clone();
+    let mut say = |_: &str| {};
+    let p = video("pixelheist");
+    let mut tiktok = TikTok::new(&mut ui, &dev, &app, &mut say);
+    let first = tiktok.publish(&p).unwrap();
+    assert!(!first.posted && !first.tapped, "{first:?}");
+    assert!(!first.problems.is_empty());
+    tiktok.start_over(&p.account).unwrap();
+    let second = tiktok.publish_here(&p).unwrap();
+    assert!(second.posted && second.tapped, "{second:?}");
+    assert_eq!(ui.picked, [0]);
 }
 
 #[test]
