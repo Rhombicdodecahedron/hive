@@ -183,6 +183,8 @@ struct FakeTikTok {
     /// The editor is stuck without its Next until TikTok is stopped (a count shared with the
     /// device).
     stuck_editor: bool,
+    /// The profile is drawn without its handle until TikTok is stopped.
+    blank_profile: bool,
     stops: Rc<Cell<u32>>,
 }
 
@@ -267,6 +269,7 @@ impl FakeTikTok {
             stale_labels: 0,
             covered: false,
             stuck_editor: false,
+            blank_profile: false,
             stops: Rc::new(Cell::new(0)),
         }
     }
@@ -378,6 +381,9 @@ impl Ui for FakeTikTok {
             Selector::UiAutomator(s) => s.as_str(),
         };
         if self.covered {
+            return Ok(vec![]);
+        }
+        if self.blank_profile && self.stops.get() == 0 && s.contains("textStartsWith(\"@\")") {
             return Ok(vec![]);
         }
         if self.stuck_editor && self.stops.get() > 0 {
@@ -1456,6 +1462,21 @@ fn a_pop_up_over_the_tabs_that_a_restart_keeps_is_closed_with_back() {
     TikTok::new(&mut ui, &dev, &app, &mut say)
         .open_on(&Handle::new("pixelheist").unwrap())
         .unwrap();
+}
+
+#[test]
+fn a_profile_drawn_without_its_handle_is_read_after_a_restart() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.blank_profile = true;
+    let dev = device();
+    ui.stops = dev.stops.clone();
+    let mut say = |_: &str| {};
+    let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+        .publish(&video("pixelheist"))
+        .unwrap();
+    assert!(report.posted, "{report:?}");
+    assert_eq!(dev.stops.get(), 1);
 }
 
 #[test]

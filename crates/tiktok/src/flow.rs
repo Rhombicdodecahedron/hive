@@ -474,7 +474,8 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     }
 
     /// The Profile tab scrolled to the top, and its "@handle" label. With `restart`, TikTok stuck
-    /// on a screen without its tabs (the camera, a half-made post) is restarted once.
+    /// on a screen without its tabs (the camera, a half-made post) or on a profile without its
+    /// handle is restarted once.
     fn profile_top(&mut self, restart: bool) -> Result<Option<(ElementId, String)>> {
         let t = self.app.timeouts.clone();
         let mut tab = self.find1(&self.app.profile.tab.clone(), t.switch)?;
@@ -514,6 +515,13 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 },
                 Direction::Down,
             )?;
+        }
+        // the profile drawn without the account's name and handle: it stays so until TikTok
+        // starts afresh, however long one waits
+        if restart {
+            (self.say)("the profile shows no account: restarting TikTok");
+            self.restart()?;
+            return self.profile_top(false);
         }
         Ok(None)
     }

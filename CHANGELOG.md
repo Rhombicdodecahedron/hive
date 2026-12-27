@@ -3,6 +3,11 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.30.2 (2026-12-27)
+
+- "couldn't read which account TikTok is on": a profile drawn without its name and handle stays so
+  until TikTok restarts, so it is restarted and read again. A post was put off over it.
+
 ## 0.30.1 (2026-12-27)
 
 - A post stuck on the way (no Next button, an editor that doesn't open, an element gone) is made
