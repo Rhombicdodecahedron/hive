@@ -167,6 +167,9 @@ pub enum ClipsAction {
         /// written on it, its title), and write the staged moments to `staged.json`.
         #[arg(long)]
         direct: bool,
+        /// With --direct: the title, the start and the end only, no effects
+        #[arg(long, requires = "direct")]
+        light: bool,
     },
     /// Cut one clip from parts you chose.
     Make {
@@ -479,6 +482,7 @@ pub fn run(action: ClipsAction) -> Result<()> {
             template,
             aim,
             direct,
+            light,
         } => {
             let video = video_path(&video)?;
             let text = std::fs::read_to_string(&moments)
@@ -532,7 +536,7 @@ pub fn run(action: ClipsAction) -> Result<()> {
                 };
                 let name = Path::new(file).file_name().unwrap_or_default();
                 let m = if direct {
-                    let m = studio.directed(&video, &load_words(&video)?, m, "", "", &say);
+                    let m = studio.directed(&video, &load_words(&video)?, m, "", "", light, &say);
                     staged.push(serde_json::json!({"file": out.join(name), "moment": &m}));
                     m
                 } else {

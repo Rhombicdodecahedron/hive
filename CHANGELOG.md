@@ -3,6 +3,17 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.31.0 (2026-12-30)
+
+- Titles are told from outside: a title in the first person ("Je vole leur hélico") is refused and
+  the clip keeps the one it came with. On a real page those had 1,050 views, the others 4,900. The
+  director looks for an obstacle people can see and a question they want answered.
+- Every other game clip plays plain: its title and its cut are directed, no effects. The clips'
+  numbers will say whether the effects are worth it. `hive clips remake --direct --light` too.
+- Hashtags: the ones an account's rules only offer ("one of (#police, #avion)") or forbid
+  ("never #fyp") were all added to every post, 16 tags instead of 5. They no longer are.
+- A comment on the picture stays off what the game writes there (a medal, a timer).
+
 ## 0.30.2 (2026-12-27)
 
 - "couldn't read which account TikTok is on": a profile drawn without its name and handle stays so

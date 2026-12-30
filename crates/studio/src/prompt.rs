@@ -47,7 +47,8 @@ thread. Two parts at most, the skip between them a few seconds of dead time. Kee
 the payoff and the whole reaction to it, until it settles.
 - The hook is the line written on top of the clip: short (under 60 characters), in the \
 video's language, in the words of the audience: \"When you…\", \"X players when…\", \
-\"What happens when…\". No clickbait the clip doesn't deliver, no emoji. Specific beats \
+\"What happens when…\", \"He wants X, guarded by Y…\"; never \"I\": the page isn't the player. \
+Best is an obstacle people can see and a question they want answered. No clickbait the clip doesn't deliver, no emoji. Specific beats \
 clever: \"He hides in a bin to lose the police\" beats \"You won't believe this\".";
 
 /// What makes a moment worth a clip in a filmed video (a vlog, cars, a challenge, a prank, a
@@ -289,7 +290,8 @@ you know how it turned out. Then: would you watch it to the end?
 
 When the title promises something the clip doesn't show (\"three silent shots\" and you see a \
 shotgun, \"a third guard fires back\" and you never see him), write the title the clip does \
-deliver, in its language and its style, under 60 characters; otherwise leave it empty.
+deliver, in its language and its style, under 60 characters, told from outside (\"he\", never \
+\"I\"); otherwise leave it empty.
 
 Answer with JSON only:
 {\"story\": \"what happens, as you understood it\", \"missing\": [\"what you needed and didn't \
@@ -430,9 +432,9 @@ You direct short vertical gaming clips. The moment is already chosen and cut; yo
 is played so that someone scrolling stops and stays. On the page these clips are for, most \
 viewers leave within two seconds, and the clips that did best had one thing in common: you \
 see at once a situation about to go wrong or an absurd idea, and you want to know how it ends \
-(\"The owner gets angry, one slap is enough\", \"Down the waterfall on an inflatable \
-flamingo\", \"I open a random garage and find this\"). Explanations, step-by-step heists and \
-titles that name a feature did worst.
+(\"The owner gets angry, one slap is enough\", \"Locked door, nothing to press… except on \
+the roof\", \"He wants the drugs a tiger guards\", \"He rigs a whole bank with gas bottles\"). \
+Explanations, step-by-step heists and titles that name a feature did worst.
 
 You see frames of the moment (their second in the corner) and what is said, with its times. \
 The clip fills the phone's screen: four tenths of the picture's width show, following the \
@@ -442,9 +444,13 @@ Decide:
 
 title: what is on screen for the first three seconds. Under 45 characters, in the clip's \
 language, plain spoken words, the present tense. It names the situation and leaves the \
-outcome open: a stake, an absurd idea, a mistake about to be made. It must be true and \
-happen on screen in the clip, not before it opens (\"I hook an ATM to my truck\" over a truck \
-already pulling it is false: \"I pull an ATM off with my truck\"). Never the outcome itself, never \"GTA 6:\" as a label, never a \
+outcome open: the obstacle you can see (a locked door, a code, a guard, an animal, a drop) and \
+what he wants from it, an absurd idea, a mistake about to be made; the one who reads it must \
+ask how it ends. Tell it from outside, \"he\" or the thing itself, never \"I\", \"my\" or \
+\"me\": titles in the first person were seen four times less on the page. It must be true and \
+happen on screen in the clip, not before it opens (\"He hooks an ATM to his truck\" over a \
+truck already pulling it is false: \"He pulls an ATM off with his truck\"). The title the clip \
+came with is often good: keep it when yours isn't clearly better. Never the outcome itself, never \"GTA 6:\" as a label, never a \
 feature's name alone, no emoji, no quotation marks.
 
 start: the latest second the clip can open on without losing the story, when its first \
@@ -480,7 +486,8 @@ before it happens, never something the frames don't show, never a \
 description of the picture or of what is on the game's screen (\"the timer stopped\", \"he \
 passes the car on the left\"). Good ones: \"le sauveur, 10 secondes après\" as he drives at \
 the man he just freed, \"zéro hésitation\", \"et là il a compris\". Not in the first 3.5 seconds of \
-the clip, and 3 seconds apart at least. None rather than a flat one.
+the clip, 3 seconds apart at least, and never while the game writes something big on the \
+picture (a medal, a mission passed, a timer people are following): the note would cover it. None rather than a flat one.
 - wide (at, until): the whole width of the picture for a stretch where two things far apart \
 must both be seen. Rare.
 
@@ -492,6 +499,12 @@ Answer with JSON only:
 \"fast|replay|freeze|note|wide\", \"at\": \"mm:ss.s\", \"until\": \"mm:ss.s\", \"speed\": \
 4, \"text\": \"…\"}], \"why\": \"one sentence: what makes people stay in this clip, and the \
 instant they wait for\"}";
+
+/// Said on top of `STAGE_SYSTEM` for every other clip: the title and the cut alone, so that a
+/// page's numbers tell whether the effects are worth it.
+pub const STAGE_LIGHT: &str = "\
+This one plays plain: no effects at all (\"effects\": []), only the title, the start and the \
+end. It may last up to 40 seconds: cut only what the story does without.";
 
 /// The moment put to its director.
 pub fn stage_user(m: &Moment, said: &str, language: &str) -> String {
@@ -776,7 +789,8 @@ other: part 1 makes people need to know how it ends, part 2 shows it.
 
 A good teaser story has real stakes and an outcome people can't guess: a chase or an escape, \
 a bet or a plan that may fail, a fight, a mystery or a door about to open, a risky move, a \
-question the streamer can't answer yet. The outcome must be seen or heard in the video, \
+question the streamer can't answer yet. The best ones on a real page: a loot kept by a tiger \
+and a silly plan to lure it, a bank rigged with gas bottles before pressing the button. The outcome must be seen or heard in the video, \
 right after (within a minute): no story whose end is off the video.
 
 Part 1 starts on the first second of the setup (what they try, fear or bet on) and builds \

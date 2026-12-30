@@ -621,49 +621,91 @@ const EMPTY_TAGS: &[&str] = &[
 /// The most hashtags a post keeps, the account's own aside.
 const MOST_TAGS: usize = 5;
 
-/// The description with its hashtags put in order: the empty ones and the doubles out, the
-/// account's own (the hashtags in its `rules`) always in, at the end, and the rest cut to
-/// five tags in all. The words before the hashtags stay as written.
-pub fn tidy_tags(caption: &str, rules: &str) -> String {
-    let tag = |w: &str| {
-        let t = w
-            .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_')
-            .trim_start_matches('#')
-            .to_lowercase();
-        (w.starts_with('#') && !t.is_empty()).then_some(t)
+/// What a word of a text is as a hashtag, lowercase and without what surrounds it.
+fn hashtag(w: &str) -> Option<String> {
+    let w = w.trim_start_matches(['(', '"', '«']);
+    let t = w
+        .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_')
+        .trim_start_matches('#')
+        .to_lowercase();
+    (w.starts_with('#') && !t.is_empty()).then_some(t)
+}
+
+/// The hashtags an account's rules want on every post. Rules also name tags to choose from
+/// ("one of (#police, #avion)") and tags never to use: those between brackets and those of a
+/// sentence that forbids are left to the LLM, which reads the rules too.
+fn own_tags(rules: &str) -> Vec<String> {
+    let mut own: Vec<String> = Vec::new();
+    let mut depth = 0u32;
+    let mut sentence: Vec<String> = Vec::new();
+    let mut forbids = false;
+    let mut close = |sentence: &mut Vec<String>, forbids: &mut bool| {
+        let found = std::mem::take(sentence);
+        if !std::mem::take(forbids) {
+            for t in found {
+                if !own.contains(&t) && !EMPTY_TAGS.contains(&t.as_str()) {
+                    own.push(t);
+                }
+            }
+        }
     };
-    let own: Vec<String> = rules.split_whitespace().filter_map(tag).collect();
+    for line in rules.lines() {
+        for w in line.split_whitespace() {
+            let opened = w.starts_with('(');
+            depth += u32::from(opened);
+            if depth == 0 {
+                sentence.extend(hashtag(w));
+            }
+            let plain = w
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase();
+            forbids |= matches!(
+                plain.as_str(),
+                "jamais" | "never" | "évite" | "éviter" | "avoid" | "don't"
+            );
+            if w.contains(')') {
+                depth = depth.saturating_sub(1);
+            }
+            if depth == 0 && w.ends_with(['.', ';', '!']) {
+                close(&mut sentence, &mut forbids);
+            }
+        }
+        depth = 0;
+        close(&mut sentence, &mut forbids);
+    }
+    own
+}
+
+/// The description with its hashtags put in order: the empty ones and the doubles out, the
+/// account's own (see [`own_tags`]) always in, where the LLM wrote them or else at the end, and
+/// the rest cut to five tags in all. The words before the hashtags stay as written.
+pub fn tidy_tags(caption: &str, rules: &str) -> String {
+    let own = own_tags(rules);
     let words: Vec<&str> = caption.split_whitespace().collect();
     // the hashtags at the end are the post's tags; one inside a sentence stays in it
     let tail = words
         .iter()
-        .rposition(|w| tag(w).is_none())
+        .rposition(|w| hashtag(w).is_none())
         .map_or(0, |i| i + 1);
     let text: Vec<&str> = words[..tail]
         .iter()
         .copied()
-        .filter(|w| tag(w).is_none_or(|t| !EMPTY_TAGS.contains(&t.as_str())))
+        .filter(|w| hashtag(w).is_none_or(|t| !EMPTY_TAGS.contains(&t.as_str())))
         .collect();
-    let mut seen: Vec<String> = text.iter().filter_map(|w| tag(w)).collect();
+    let mut seen: Vec<String> = text.iter().filter_map(|w| hashtag(w)).collect();
+    let must = own.iter().filter(|t| !seen.contains(t)).count();
+    let mut room = MOST_TAGS.saturating_sub(must + seen.len());
     let mut tags: Vec<String> = Vec::new();
-    for t in words[tail..].iter().filter_map(|w| tag(w)) {
-        if !EMPTY_TAGS.contains(&t.as_str()) && !seen.contains(&t) && !own.contains(&t) {
-            seen.push(t.clone());
-            tags.push(t);
+    for t in words[tail..].iter().filter_map(|w| hashtag(w)) {
+        let mine = own.contains(&t);
+        if EMPTY_TAGS.contains(&t.as_str()) || seen.contains(&t) || (!mine && room == 0) {
+            continue;
         }
+        room -= usize::from(!mine);
+        seen.push(t.clone());
+        tags.push(t);
     }
-    let theirs: Vec<String> =
-        own.iter()
-            .filter(|t| !seen.contains(t))
-            .fold(Vec::new(), |mut v, t| {
-                if !v.contains(t) {
-                    v.push(t.clone());
-                }
-                v
-            });
-    let room = MOST_TAGS.saturating_sub(theirs.len() + seen.len() - tags.len());
-    tags.truncate(room);
-    tags.extend(theirs);
+    tags.extend(own.into_iter().filter(|t| !seen.contains(t)));
     let mut out = text.join(" ");
     for t in tags {
         if !out.is_empty() {
@@ -673,6 +715,22 @@ pub fn tidy_tags(caption: &str, rules: &str) -> String {
         out.push_str(&t);
     }
     out
+}
+
+/// Whether a title is told by the player ("Je vole leur hélico", "À moto, j'arrête de
+/// réfléchir", "I steal it"): a page of clips isn't the player, and its viewers pass on.
+pub fn first_person(title: &str) -> bool {
+    title
+        .to_lowercase()
+        .replace('’', "'")
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .any(|w| {
+            matches!(
+                w,
+                "je" | "moi" | "mon" | "ma" | "mes" | "me" | "i" | "i'm" | "i've" | "i'll" | "my"
+            ) || w.starts_with("j'")
+                || w.starts_with("m'")
+        })
 }
 
 /// Parts written by a person: `12:03-12:30,13:10.5-13:20`.
@@ -965,10 +1023,46 @@ mod tests {
         // a tag inside a sentence stays there and counts; the account's own are never doubled
         assert_eq!(
             tidy_tags("On teste #gta6 ce soir #gta6 #twitchfr #crash", rules),
-            "On teste #gta6 ce soir #crash #skeesox #twitchfr"
+            "On teste #gta6 ce soir #twitchfr #crash #skeesox"
         );
         assert_eq!(tidy_tags("Juste du texte", ""), "Juste du texte");
         assert_eq!(tidy_tags("#a #b #c #d #e #f #g", ""), "#a #b #c #d #e");
+    }
+
+    #[test]
+    fn tags_the_rules_offer_or_forbid_are_not_added() {
+        let rules = "Moments à éviter : les menus.\n\
+            Exactement 5 hashtags, dans cet ordre : #gta6 #gtavi #gta, puis UN seul tag de sujet \
+            (#6etoiles, #braquage, #police, #avion…), puis #gta6fr. Plus de 12 hashtags fait \
+            perdre des vues. Jamais #lasalle, #gta6funny, #gaming, #fyp, ni un tag sans rapport \
+            avec la vidéo (#avion sans avion, #course sans course).";
+        assert_eq!(
+            tidy_tags("Il fuit… 😱 #gta6 #gtavi #gta #police #gta6fr", rules),
+            "Il fuit… 😱 #gta6 #gtavi #gta #police #gta6fr"
+        );
+        assert_eq!(
+            tidy_tags("Il fuit #police #course #fyp", rules),
+            "Il fuit #police #gta6 #gtavi #gta #gta6fr"
+        );
+    }
+
+    #[test]
+    fn a_title_told_by_the_player_is_known() {
+        for t in [
+            "Je vole leur hélico",
+            "À moto, j’arrête de réfléchir",
+            "Ma moto meurt",
+            "I steal it",
+        ] {
+            assert!(first_person(t), "{t}");
+        }
+        for t in [
+            "Il veut voler la drogue gardée par un tigre…",
+            "Porte fermée",
+            "Que cache ce jeu ?",
+        ] {
+            assert!(!first_person(t), "{t}");
+        }
     }
 
     #[test]

@@ -1306,6 +1306,7 @@ impl Studio {
         notes: &Notes,
         clip: Made,
         opts: &Options,
+        light: bool,
         say: &dyn Fn(&str),
     ) -> Result<Option<Made>> {
         let Some(llm) = self.llm.as_ref().filter(|_| opts.review) else {
@@ -1380,7 +1381,10 @@ impl Studio {
             let note = prompt::viewer_note(&v.story, &v.missing);
             // a title that promised what isn't shown is rewritten to what is, not the clip dropped
             let mut moment = clip.moment.clone();
-            if !v.title.is_empty() && v.title != moment.hook {
+            if !v.title.is_empty()
+                && v.title != moment.hook
+                && (self.layout.stream.is_some() || !moment::first_person(&v.title))
+            {
                 say(&format!("retitled \"{}\" as \"{}\"", moment.hook, v.title));
                 moment.hook = v.title.clone();
             }
@@ -1419,7 +1423,7 @@ impl Studio {
             }
             let shown = self.clip_words(video, words, &m, &opts.language, say);
             // cut anew, staged anew: a longer cut played as it is lost what its director gave it
-            let m = self.directed(video, &shown, m, &opts.language, &missed, say);
+            let m = self.directed(video, &shown, m, &opts.language, &missed, light, say);
             clip = self.make(video, &shown, &m, &clip.file)?;
         }
         Ok(Some(clip))
@@ -1436,7 +1440,9 @@ impl Studio {
         opts: &Options,
         say: &dyn Fn(&str),
     ) -> Result<Made> {
-        if title.is_empty() || title == clip.moment.hook {
+        // a streamer's own account may say "I"; a page of clips may not
+        let ours = self.layout.stream.is_some() || !moment::first_person(title);
+        if title.is_empty() || title == clip.moment.hook || !ours {
             return Ok(clip);
         }
         say(&format!("retitled \"{}\" as \"{title}\"", clip.moment.hook));
@@ -1891,7 +1897,9 @@ impl Studio {
     }
 
     /// The director's look at a moment about to be cut: how each second of it should go by, what
-    /// to write on it, the title that makes people stay. No LLM or no answer: as it was.
+    /// to write on it, the title that makes people stay. No LLM or no answer: as it was. `light`:
+    /// its title and its cut only, no effects.
+    #[allow(clippy::too_many_arguments)]
     pub fn directed(
         &self,
         video: &Path,
@@ -1899,6 +1907,7 @@ impl Studio {
         m: Moment,
         language: &str,
         missed: &str,
+        light: bool,
         say: &dyn Fn(&str),
     ) -> Moment {
         let Some(llm) = self.llm.as_ref().filter(|_| {
@@ -1932,18 +1941,26 @@ impl Studio {
             .join("\n--- cut ---\n");
         let viewer = prompt::missed_note(missed);
         let mut note = viewer.clone();
+        let system = if light {
+            format!("{}\n\n{}", prompt::STAGE_SYSTEM, prompt::STAGE_LIGHT)
+        } else {
+            prompt::STAGE_SYSTEM.to_owned()
+        };
         let mut best: Option<(Moment, Vec<crate::moment::Effect>, crate::stage::Direction)> = None;
         for _ in 0..2 {
             let answer = llm.ask(
-                prompt::STAGE_SYSTEM,
+                &system,
                 &[
                     Part::Png(png.clone()),
                     Part::Text(prompt::stage_user(&m, &said, language) + &note),
                 ],
             );
-            let Some(d) = answer.ok().and_then(|a| crate::stage::parse(&a)) else {
+            let Some(mut d) = answer.ok().and_then(|a| crate::stage::parse(&a)) else {
                 break;
             };
+            if light {
+                d.effects.clear();
+            }
             let mut cut = m.clone();
             trim(&mut cut.segments, d.start, d.end);
             let asked = crate::stage::keep(d.effects.clone(), &cut.segments);
@@ -1953,7 +1970,7 @@ impl Studio {
                 .map(crate::stage::Shot::len)
                 .sum();
             best = Some((cut, asked, d));
-            if played <= STAGED_MOST {
+            if light || played <= STAGED_MOST {
                 break;
             }
             note = viewer.clone() + &prompt::too_long(played);
@@ -1992,7 +2009,7 @@ impl Studio {
             .effects
             .retain(|e| !crate::stage::is_staging(&e.kind));
         better.effects.append(&mut asked);
-        if !d.title.is_empty() && d.title.chars().count() <= 60 {
+        if !d.title.is_empty() && d.title.chars().count() <= 60 && !moment::first_person(&d.title) {
             better.hook = d.title.clone();
         }
         self.events.moment(
@@ -2002,6 +2019,7 @@ impl Studio {
             &better,
             serde_json::json!({
                 "why": d.why,
+                "light": light,
                 "effects": better.effects.iter().map(|e| &e.kind).collect::<Vec<_>>(),
             }),
         );
@@ -2663,7 +2681,11 @@ impl Studio {
         }
         let left_out = proposed - kept.len();
         let mut made = Vec::new();
-        for m in kept {
+        // every other clip plays plain, the first of one video in two: a page's numbers then say
+        // whether the effects bring anything
+        let first_plain = Self::title(video).bytes().map(usize::from).sum::<usize>() % 2;
+        for (k, m) in kept.into_iter().enumerate() {
+            let light = k % 2 != first_plain;
             if made.len() >= if opts.count == 0 { MOST } else { opts.count } {
                 break;
             }
@@ -2672,10 +2694,10 @@ impl Studio {
             self.events
                 .moment("making", by::EDIT, "", &m, serde_json::json!({}));
             let shown = self.clip_words(video, &words, &m, &opts.language, say);
-            let m = self.directed(video, &shown, m, &opts.language, "", say);
+            let m = self.directed(video, &shown, m, &opts.language, "", light, say);
             let clip = self.make(video, &shown, &m, &file)?;
             // a viewer who never saw the stream watches it before it is kept
-            let Some(clip) = self.viewed(video, &words, &notes, clip, opts, say)? else {
+            let Some(clip) = self.viewed(video, &words, &notes, clip, opts, light, say)? else {
                 continue;
             };
             write_caption(out_dir, &clip, &Self::title(video))?;
