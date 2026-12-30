@@ -185,6 +185,10 @@ struct FakeTikTok {
     stuck_editor: bool,
     /// The profile is drawn without its handle until TikTok is stopped.
     blank_profile: bool,
+    /// "Continue editing this post?" over the profile's handle, a window of its own.
+    banner: bool,
+    /// The picker's Next doesn't count the picks, and the camera's small one is behind it.
+    plain_next: bool,
     stops: Rc<Cell<u32>>,
 }
 
@@ -270,6 +274,8 @@ impl FakeTikTok {
             covered: false,
             stuck_editor: false,
             blank_profile: false,
+            banner: false,
+            plain_next: false,
             stops: Rc::new(Cell::new(0)),
         }
     }
@@ -361,6 +367,13 @@ impl Ui for FakeTikTok {
                     .map(|i| vec![ElementId(format!("overlay:{i}"))])
                     .unwrap_or_default());
             }
+            Selector::XPath(x) if x.contains("Save draft") => {
+                return Ok(if self.banner && self.all_windows {
+                    ids(&["banner_keep"])
+                } else {
+                    vec![]
+                });
+            }
             Selector::XPath(x) if x.contains("Make private") => {
                 return Ok(
                     if self.long_menu.is_some() && !self.no_make_private && self.all_windows {
@@ -381,6 +394,9 @@ impl Ui for FakeTikTok {
             Selector::UiAutomator(s) => s.as_str(),
         };
         if self.covered {
+            return Ok(vec![]);
+        }
+        if self.banner && s.contains("textStartsWith(\"@\")") {
             return Ok(vec![]);
         }
         if self.blank_profile && self.stops.get() == 0 && s.contains("textStartsWith(\"@\")") {
@@ -613,7 +629,16 @@ impl Ui for FakeTikTok {
                 ids(&["tab"])
             }
             Picker if s.contains("GridView") => ids(&["grid"]),
-            Picker if s.contains("Next (") && !self.picked.is_empty() => ids(&["next_picker"]),
+            Picker if s.contains("Next (") && !self.plain_next && !self.picked.is_empty() => {
+                ids(&["next_picker"])
+            }
+            Picker if s.contains("text(\"Next\")") && self.plain_next => {
+                if self.picked.is_empty() {
+                    ids(&["next_camera"])
+                } else {
+                    ids(&["next_camera", "next_picker"])
+                }
+            }
             Editor if s.contains("description(\"Text\").clickable(true)") && !self.no_text_tool => {
                 ids(&["text_tool"])
             }
@@ -716,6 +741,18 @@ impl Ui for FakeTikTok {
                 y: 440,
                 width: 300,
                 height: 50,
+            },
+            "next_camera" => Rect {
+                x: 800,
+                y: 2100,
+                width: 200,
+                height: 90,
+            },
+            "next_picker" => Rect {
+                x: 36,
+                y: 2088,
+                width: 1008,
+                height: 132,
             },
             "grid" => Rect {
                 x: 0,
@@ -920,6 +957,7 @@ impl Ui for FakeTikTok {
             }
             c if c.starts_with("item:") => panic!("tapped {c} in the Share sheet"),
             "pv:Only you" => self.made_private = Some(self.playing),
+            "banner_keep" => self.banner = false,
             "make_private" => {
                 let i = self.long_menu.take().unwrap();
                 let v = self.videos.remove(i);
@@ -1477,6 +1515,45 @@ fn a_profile_drawn_without_its_handle_is_read_after_a_restart() {
         .unwrap();
     assert!(report.posted, "{report:?}");
     assert_eq!(dev.stops.get(), 1);
+}
+
+#[test]
+fn a_next_that_doesnt_count_is_told_by_the_circles() {
+    let app = quick_app();
+    for (media, picked) in [
+        (video("pixelheist").media, vec![0]),
+        (
+            Media::Slideshow {
+                images: vec!["1.jpg".into(), "2.jpg".into(), "3.jpg".into()],
+            },
+            vec![0, 1, 2],
+        ),
+    ] {
+        let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+        ui.plain_next = true;
+        let dev = device();
+        let mut say = |_: &str| {};
+        let report = TikTok::new(&mut ui, &dev, &app, &mut say)
+            .publish(&post("pixelheist", media))
+            .unwrap();
+        assert!(report.posted, "{report:?}");
+        assert_eq!(ui.picked, picked);
+    }
+}
+
+#[test]
+fn a_banner_over_the_handle_is_put_away_and_the_account_read() {
+    let app = quick_app();
+    let mut ui = FakeTikTok::new("pixelheist", &["pixelheist"]);
+    ui.banner = true;
+    let dev = device();
+    ui.stops = dev.stops.clone();
+    let mut say = |_: &str| {};
+    TikTok::new(&mut ui, &dev, &app, &mut say)
+        .open_on(&Handle::new("pixelheist").unwrap())
+        .unwrap();
+    assert!(!ui.banner && !ui.all_windows);
+    assert_eq!(dev.stops.get(), 0, "no restart needed");
 }
 
 #[test]

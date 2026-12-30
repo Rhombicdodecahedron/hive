@@ -152,8 +152,12 @@ grids = [
 pick_circle = 'new UiSelector().className("android.widget.Button")'
 # TikTok reopens the picker with the last post's picks; this unselects them all.
 clear_picks = 'new UiSelector().text("Clear last selection")'
-# "Next (3)" once something is picked. A plain "Next" is the camera's, behind the picker.
+# "Next (3)" once something is picked.
 next = 'new UiSelector().textStartsWith("Next (")'
+# Some phones get a Next that doesn't count (since late December 2026): the picks are then counted
+# by the numbers in the circles. The camera behind the picker may have a small "Next" too: the
+# picker's is the wide one.
+next_plain = 'new UiSelector().className("android.widget.Button").text("Next")'
 
 [editor]
 # The sound at the top; a tap opens the sounds sheet.
@@ -249,6 +253,10 @@ dismiss = [
 keep = [
   'new UiSelector().textMatches("(?i)save (as |to )?drafts?")',
 ]
+# "Continue editing this post?" (Save draft, Edit), after TikTok was stopped on a half-made post: a
+# banner over the top of the app that hides the profile's name and handle. A window of its own,
+# which a UiSelector doesn't search: this one is an XPath.
+keep_banner = "//*[@text='Save draft']"
 
 [timeouts]  # seconds
 launch = 20.0     # the app opens, a tab or screen shows up

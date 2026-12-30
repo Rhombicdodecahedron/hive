@@ -121,6 +121,9 @@ pub struct Obstacles {
     /// Buttons that keep a half-made post in TikTok's drafts.
     #[serde(default)]
     pub keep: Vec<String>,
+    /// The same, on the banner over the top of the app: a window of its own (an XPath).
+    #[serde(default)]
+    pub keep_banner: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -133,6 +136,9 @@ pub struct Picker {
     pub pick_circle: String,
     pub clear_picks: String,
     pub next: String,
+    /// Where TikTok's Next doesn't count the picks.
+    #[serde(default)]
+    pub next_plain: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

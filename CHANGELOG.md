@@ -3,6 +3,14 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.31.1 (2026-12-31)
+
+- TikTok's new picker: its Next no longer says how many files are picked ("Next (1)" became
+  "Next"), and every post stopped there. The picks are counted by the numbers in the circles.
+- "couldn't read which account TikTok is on": after a post stopped half-way, TikTok's banner
+  "Continue editing this post?" covers the handle. The post goes to the drafts, the banner away.
+- The screen kept when a post fails also holds what lies over TikTok.
+
 ## 0.31.0 (2026-12-30)
 
 - Titles are told from outside: a title in the first person ("Je vole leur hélico") is refused and

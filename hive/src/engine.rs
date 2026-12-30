@@ -324,7 +324,7 @@ impl Hive {
         let stamp = Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
         if let Err(e) = tiktok.open_on(&post.account) {
             if !matches!(e, Error::NotOnPhone { .. } | Error::Cancelled) && !e.is_waiting() {
-                let xml = tiktok.screen_xml();
+                let xml = tiktok.everything_xml();
                 self.keep_wrong_screen(dev.serial(), &stamp, xml, say);
             }
             return Err((e, none));
@@ -358,7 +358,7 @@ impl Hive {
                 Ok(r) => r.problems.join("; "),
                 Err(e) => e.to_string(),
             };
-            let xml = tiktok.screen_xml();
+            let xml = tiktok.everything_xml();
             drop(tiktok);
             self.keep_wrong_screen(dev.serial(), &stamp, xml, say);
             say(&format!("{why}: nothing was posted, starting over once"));
@@ -378,7 +378,7 @@ impl Hive {
         }
         // what the phone showed when a step went wrong: what fixing it starts from
         if result.as_ref().map_or(true, |r| !r.problems.is_empty()) {
-            let xml = tiktok.screen_xml();
+            let xml = tiktok.everything_xml();
             drop(tiktok);
             self.keep_wrong_screen(dev.serial(), &format!("{stamp}-end"), xml, say);
         }

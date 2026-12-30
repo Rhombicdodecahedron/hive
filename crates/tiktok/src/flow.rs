@@ -505,6 +505,9 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
                 }
                 return Ok(Some((label, text)));
             }
+            if self.clear_banner()? {
+                continue;
+            }
             let (w, h) = self.ui.screen_size()?;
             self.ui.swipe(
                 Rect {
@@ -524,6 +527,29 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
             return self.profile_top(false);
         }
         Ok(None)
+    }
+
+    /// TikTok's banner about a half-made post, over the profile's name and handle: Android doesn't
+    /// tell what a window covers, so the profile reads as if it had no account. Kept in the
+    /// drafts, as [`Self::clear_obstacles`] does. Whether it was there.
+    fn clear_banner(&mut self) -> Result<bool> {
+        let keep = self.app.obstacles.keep_banner.clone();
+        if keep.is_empty() {
+            return Ok(false);
+        }
+        self.ui.all_windows(true)?;
+        let done = match self.ui.find_all(&Selector::XPath(keep), None) {
+            Ok(found) => match found.into_iter().next() {
+                Some(b) => {
+                    (self.say)("a post left half made hid the account: kept in TikTok's drafts");
+                    self.tap(&b).map(|()| true)
+                }
+                None => Ok(false),
+            },
+            Err(e) => Err(e),
+        };
+        self.ui.all_windows(false)?;
+        done
     }
 
     /// The profile's "@handle" label and what it says, read again when the profile redraws it
@@ -1900,17 +1926,79 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
 
     // --- the picker ---------------------------------------------------------------------------
 
-    /// How many files the picker's "Next (n)" says are picked.
+    /// How many files are picked: what "Next (n)" says, or, beside a Next that doesn't count, the
+    /// highest number in the circles (each pick writes its place in the post in its own).
     fn picked_count(&mut self) -> Result<usize> {
-        let Some(next) = self.find1(&self.app.picker.next.clone(), 0.0)? else {
+        if let Some(next) = self.find1(&self.app.picker.next.clone(), 0.0)? {
+            let text = self.ui.text(&next)?;
+            return Ok(text
+                .split(['(', ')'])
+                .nth(1)
+                .and_then(|n| n.trim().parse().ok())
+                .unwrap_or(0));
+        }
+        if self.plain_next()?.is_none() {
+            return Ok(0);
+        }
+        let mut last = None;
+        for _ in 0..REDRAWS {
+            match self.highest_circle() {
+                Ok(n) => return Ok(n),
+                Err(e) if e.is_waiting() => return Err(e),
+                // the grid redrew under the read
+                Err(e) => last = Some(e),
+            }
+            thread::sleep(POLL);
+        }
+        Err(last.unwrap_or_else(|| Error::App("TikTok's picker didn't settle".into())))
+    }
+
+    fn highest_circle(&mut self) -> Result<usize> {
+        let Some((grid, _)) = self.biggest_grid()? else {
             return Ok(0);
         };
-        let text = self.ui.text(&next)?;
-        Ok(text
-            .split(['(', ')'])
-            .nth(1)
-            .and_then(|n| n.trim().parse().ok())
-            .unwrap_or(0))
+        let mut most = 0;
+        for c in self
+            .ui
+            .find_all(&sel(&self.app.picker.pick_circle.clone()), Some(&grid))?
+        {
+            most = most.max(self.ui.text(&c)?.trim().parse().unwrap_or(0));
+        }
+        Ok(most)
+    }
+
+    /// The picker's Next when it doesn't count: the widest one, over half the screen. The camera's
+    /// own, behind the picker, is small.
+    fn plain_next(&mut self) -> Result<Option<ElementId>> {
+        let s = self.app.picker.next_plain.clone();
+        if s.is_empty() {
+            return Ok(None);
+        }
+        let (w, _) = self.ui.screen_size()?;
+        for b in self.ui.find_all(&sel(&s), None)? {
+            // gone between the two calls: looked for again by whoever waits for it
+            if self.ui.rect(&b).is_ok_and(|r| r.width > w / 2) {
+                return Ok(Some(b));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The picker's Next, whichever this phone has.
+    fn picker_next(&mut self) -> Result<Option<ElementId>> {
+        let deadline = Instant::now() + App::secs(self.app.timeouts.field);
+        loop {
+            if let Some(b) = self.find1(&self.app.picker.next.clone(), 0.0)? {
+                return Ok(Some(b));
+            }
+            if let Some(b) = self.plain_next()? {
+                return Ok(Some(b));
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            thread::sleep(POLL);
+        }
     }
 
     fn picked_becomes(&mut self, n: usize) -> Result<bool> {
@@ -2114,7 +2202,7 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
         if let Some(problem) = self.select_cells(count, grid, &boxes)? {
             return Ok(Some(problem));
         }
-        let Some(next) = self.find1(&p.next, t.field)? else {
+        let Some(next) = self.picker_next()? else {
             return Ok(Some(format!(
                 "TikTok's Next button wasn't there: {PICK_FIX}"
             )));
@@ -2935,6 +3023,15 @@ impl<'a, U: Ui, D: Device> TikTok<'a, U, D> {
     /// The screen's elements as XML, for fixing a selector.
     pub fn screen_xml(&mut self) -> Result<String> {
         self.ui.source()
+    }
+
+    /// [`Self::screen_xml`] with what lies over TikTok (a banner, a menu): windows of their own,
+    /// and often why a step didn't find what it looked for.
+    pub fn everything_xml(&mut self) -> Result<String> {
+        self.ui.all_windows(true)?;
+        let xml = self.ui.source();
+        self.ui.all_windows(false)?;
+        xml
     }
 }
 
