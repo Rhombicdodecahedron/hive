@@ -1381,10 +1381,7 @@ impl Studio {
             let note = prompt::viewer_note(&v.story, &v.missing);
             // a title that promised what isn't shown is rewritten to what is, not the clip dropped
             let mut moment = clip.moment.clone();
-            if !v.title.is_empty()
-                && v.title != moment.hook
-                && (self.layout.stream.is_some() || !moment::first_person(&v.title))
-            {
+            if !v.title.is_empty() && v.title != moment.hook {
                 say(&format!("retitled \"{}\" as \"{}\"", moment.hook, v.title));
                 moment.hook = v.title.clone();
             }
@@ -1440,9 +1437,7 @@ impl Studio {
         opts: &Options,
         say: &dyn Fn(&str),
     ) -> Result<Made> {
-        // a streamer's own account may say "I"; a page of clips may not
-        let ours = self.layout.stream.is_some() || !moment::first_person(title);
-        if title.is_empty() || title == clip.moment.hook || !ours {
+        if title.is_empty() || title == clip.moment.hook {
             return Ok(clip);
         }
         say(&format!("retitled \"{}\" as \"{title}\"", clip.moment.hook));
@@ -2009,7 +2004,7 @@ impl Studio {
             .effects
             .retain(|e| !crate::stage::is_staging(&e.kind));
         better.effects.append(&mut asked);
-        if !d.title.is_empty() && d.title.chars().count() <= 60 && !moment::first_person(&d.title) {
+        if !d.title.is_empty() && d.title.chars().count() <= 60 {
             better.hook = d.title.clone();
         }
         self.events.moment(

@@ -3,6 +3,15 @@
 What changed for people using hive, newest first. `hive --version` and `GET /api/version` say
 which release and commit is running.
 
+## 0.32.0 (2026-12-31)
+
+- Two-part stories: part 1 opens on the obstacle, not on the way there, and part 2 stands on its
+  own with its own description (it said "part 2 is coming" on part 2 itself). On a real page the
+  part 1 that opened on a ride had 1,000 views, its part 2 opening on the vault 100,000.
+- Tricks and secrets people can try, shown working, rank higher: they are the ones saved and sent.
+- Titles in the first person are allowed again: 0.31.0 refused them on four clips' numbers, and the
+  next ones did as well as the others.
+
 ## 0.31.1 (2026-12-31)
 
 - TikTok's new picker: its Next no longer says how many files are picked ("Next (1)" became

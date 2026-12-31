@@ -14,7 +14,10 @@ What works, in order:
 a surprise, a reaction to what is on screen. The viewer must see the result, not hear about it.
 2. A comparison with what players already know (the previous game, real life, another game) \
 that shows on screen: a habit that no longer works, something bigger, something new.
-3. A secret or easter egg only when it is found in the clip. Never a teaser (\"to be \
+3. A secret, a trick or an easter egg the viewer can go and try, shown working in the clip (a \
+vault opened with a shotgun, a code, a hidden spot on the map): on a real page these are the \
+ones people save and send to a friend, and the most seen of all. Only when it is found in the \
+clip: told without being shown, it is a tutorial. Never a teaser (\"to be \
 continued\", \"part 1\" cut before the payoff).
 
 For a stream, lines marked [chat] say how its viewers reacted live: how many people wrote in \
@@ -47,7 +50,7 @@ thread. Two parts at most, the skip between them a few seconds of dead time. Kee
 the payoff and the whole reaction to it, until it settles.
 - The hook is the line written on top of the clip: short (under 60 characters), in the \
 video's language, in the words of the audience: \"When you…\", \"X players when…\", \
-\"What happens when…\", \"He wants X, guarded by Y…\"; never \"I\": the page isn't the player. \
+\"What happens when…\", \"He wants X, guarded by Y…\". \
 Best is an obstacle people can see and a question they want answered. No clickbait the clip doesn't deliver, no emoji. Specific beats \
 clever: \"He hides in a bin to lose the police\" beats \"You won't believe this\".";
 
@@ -290,8 +293,7 @@ you know how it turned out. Then: would you watch it to the end?
 
 When the title promises something the clip doesn't show (\"three silent shots\" and you see a \
 shotgun, \"a third guard fires back\" and you never see him), write the title the clip does \
-deliver, in its language and its style, under 60 characters, told from outside (\"he\", never \
-\"I\"); otherwise leave it empty.
+deliver, in its language and its style, under 60 characters; otherwise leave it empty.
 
 Answer with JSON only:
 {\"story\": \"what happens, as you understood it\", \"missing\": [\"what you needed and didn't \
@@ -446,8 +448,7 @@ title: what is on screen for the first three seconds. Under 45 characters, in th
 language, plain spoken words, the present tense. It names the situation and leaves the \
 outcome open: the obstacle you can see (a locked door, a code, a guard, an animal, a drop) and \
 what he wants from it, an absurd idea, a mistake about to be made; the one who reads it must \
-ask how it ends. Tell it from outside, \"he\" or the thing itself, never \"I\", \"my\" or \
-\"me\": titles in the first person were seen four times less on the page. It must be true and \
+ask how it ends. It must be true and \
 happen on screen in the clip, not before it opens (\"He hooks an ATM to his truck\" over a \
 truck already pulling it is false: \"He pulls an ATM off with his truck\"). The title the clip \
 came with is often good: keep it when yours isn't clearly better. Never the outcome itself, never \"GTA 6:\" as a label, never a \
@@ -793,22 +794,27 @@ question the streamer can't answer yet. The best ones on a real page: a loot kep
 and a silly plan to lure it, a bank rigged with gas bottles before pressing the button. The outcome must be seen or heard in the video, \
 right after (within a minute): no story whose end is off the video.
 
-Part 1 starts on the first second of the setup (what they try, fear or bet on) and builds \
-the tension. It ends on the cliffhanger: the last instant before the outcome shows, the \
+Part 1 opens on the obstacle itself, on screen in its first 3 seconds (the vault, the \
+tiger, the locked gate), while what they try is said: never on the way there, a ride, a walk \
+or a menu. On a real page a part 1 that opened on fifteen seconds of motorbike had 1,000 views; \
+its part 2, opening on the vault as it gives way, 100,000. Then it builds the tension. It ends on the cliffhanger: the last instant before the outcome shows, the \
 door opening, the shot fired, the result coming, never in the middle of a word. Part 2 \
 starts 3 to 5 seconds before the cliffhanger (the viewer of part 1 recognises where they \
 left), shows the outcome and ends once the reaction has played out. Each part tells \
-something on its own: part 1 is never only waiting, part 2 is never only the reaction.
+something on its own: part 1 is never only waiting, part 2 is never only the reaction. Most people meet part 2 \
+without part 1: its first sentence or its title must be enough to know what is at stake.
 
 Hooks, in the video's language, under 60 characters, no emoji: part 1's names the stakes \
 without giving the outcome (\"Il tente de semer 6 étoiles en moto…\"); part 2's starts \
-with \"Partie 2 :\" and names the outcome's question, not its answer. The caption, in the \
-video's language, ends with 3 to 5 hashtags; it says part 2 follows.
+with \"Partie 2 :\" and names the outcome's question, not its answer. The captions, in \
+the video's language, end with 3 to 5 hashtags: part 1's (\"caption\") says part 2 follows, part \
+2's (\"caption2\") asks something people want to answer and says part 1 is on the page, never \
+that a part 2 is coming.
 
 Answer with JSON only, a list, the best first (an empty list when no story holds over two \
 clips):
 [{\"part1\": [[\"mm:ss.s\", \"mm:ss.s\"]], \"part2\": [[\"mm:ss.s\", \"mm:ss.s\"]], \
-\"hook1\": \"…\", \"hook2\": \"…\", \"caption\": \"…\", \"why\": \"one sentence: the \
+\"hook1\": \"…\", \"hook2\": \"…\", \"caption\": \"…\", \"caption2\": \"…\", \"why\": \"one sentence: the \
 stakes and the outcome\", \"score\": 1-10}]
 Up to 2 parts each, in order. Times are those of the transcript.";
 

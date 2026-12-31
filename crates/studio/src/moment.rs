@@ -364,6 +364,8 @@ pub struct Teaser {
     pub hook1: String,
     pub hook2: String,
     pub caption: String,
+    /// Part 2's own description; empty: part 1's.
+    pub caption2: String,
     pub why: String,
     pub score: f64,
 }
@@ -371,12 +373,12 @@ pub struct Teaser {
 impl Teaser {
     /// Its two parts as moments, each cut to the wanted length.
     pub fn moments(&self, duration: f64, min: f64, max: f64) -> Result<(Moment, Moment), String> {
-        let part = |segments: &[Segment], hook: &str| {
+        let part = |segments: &[Segment], hook: &str, caption: &str| {
             Moment {
                 id: 0,
                 segments: segments.to_vec(),
                 hook: hook.to_owned(),
-                caption: self.caption.clone(),
+                caption: caption.to_owned(),
                 kind: "teaser".into(),
                 why: self.why.clone(),
                 score: self.score,
@@ -387,7 +389,7 @@ impl Teaser {
             }
             .validated(duration, min, max)
         };
-        let one = part(&self.part1, &self.hook1)?;
+        let one = part(&self.part1, &self.hook1, &self.caption)?;
         let mut part2 = self.part2.clone();
         let end1 = one.segments.last().map_or(0.0, |s| s.end);
         // part 2 opens on the last seconds of part 1, for whoever saw it to know where they are
@@ -397,7 +399,12 @@ impl Teaser {
         {
             first.start = (end1 - RECAP).max(one.segments[0].start);
         }
-        let two = part(&part2, &self.hook2)?;
+        let caption2 = if self.caption2.is_empty() {
+            &self.caption
+        } else {
+            &self.caption2
+        };
+        let two = part(&part2, &self.hook2, caption2)?;
         if two.segments[0].start < one.segments[0].start {
             return Err("part 2 starts before part 1".into());
         }
@@ -446,6 +453,7 @@ pub fn parse_teasers(answer: &str) -> Vec<Teaser> {
                 hook1: text(v, "hook1"),
                 hook2: text(v, "hook2"),
                 caption: text(v, "caption"),
+                caption2: text(v, "caption2"),
                 why: text(v, "why"),
                 score: v.get("score").and_then(time).unwrap_or(5.0),
             };
@@ -715,22 +723,6 @@ pub fn tidy_tags(caption: &str, rules: &str) -> String {
         out.push_str(&t);
     }
     out
-}
-
-/// Whether a title is told by the player ("Je vole leur hélico", "À moto, j'arrête de
-/// réfléchir", "I steal it"): a page of clips isn't the player, and its viewers pass on.
-pub fn first_person(title: &str) -> bool {
-    title
-        .to_lowercase()
-        .replace('’', "'")
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .any(|w| {
-            matches!(
-                w,
-                "je" | "moi" | "mon" | "ma" | "mes" | "me" | "i" | "i'm" | "i've" | "i'll" | "my"
-            ) || w.starts_with("j'")
-                || w.starts_with("m'")
-        })
 }
 
 /// Parts written by a person: `12:03-12:30,13:10.5-13:20`.
@@ -1047,30 +1039,12 @@ mod tests {
     }
 
     #[test]
-    fn a_title_told_by_the_player_is_known() {
-        for t in [
-            "Je vole leur hélico",
-            "À moto, j’arrête de réfléchir",
-            "Ma moto meurt",
-            "I steal it",
-        ] {
-            assert!(first_person(t), "{t}");
-        }
-        for t in [
-            "Il veut voler la drogue gardée par un tigre…",
-            "Porte fermée",
-            "Que cache ce jeu ?",
-        ] {
-            assert!(!first_person(t), "{t}");
-        }
-    }
-
-    #[test]
     fn a_teaser_is_two_parts_the_second_going_on_from_the_first() {
         let t = parse_teasers(
             r#"[{"part1": [["10:00.0", "10:25.0"]], "part2": [["10:21.0", "10:45.0"]],
                 "hook1": "Il tente de semer 6 étoiles", "hook2": "Partie 2 : va-t-il s'en sortir ?",
-                "caption": "La suite en partie 2 #gta6", "why": "chase", "score": 7},
+                "caption": "La suite en partie 2 #gta6",
+                "caption2": "Tu aurais fait quoi ? #gta6", "why": "chase", "score": 7},
                {"part1": [], "hook1": "rien"}]"#,
         );
         assert_eq!(t.len(), 1);
@@ -1081,6 +1055,8 @@ mod tests {
         );
         assert_eq!(two.hook, "Partie 2 : va-t-il s'en sortir ?");
         assert_eq!(one.kind, "teaser");
+        assert_eq!(one.caption, "La suite en partie 2 #gta6");
+        assert_eq!(two.caption, "Tu aurais fait quoi ? #gta6");
         let backwards = Teaser {
             part2: vec![Segment {
                 start: 500.0,
